@@ -15,13 +15,15 @@ def health_check(
     embedding_engine: EmbeddingEngine = Depends(get_embedding_engine),
     summarizer: CandidateSummarizer = Depends(get_summarizer),
 ) -> HealthResponse:
-    """Return current model status and Ollama availability."""
+    """Return model status and whether LLM assessments are available."""
     info = embedding_engine.get_model_info()
+    available = summarizer.llm_available()
     return HealthResponse(
         status="ok",
         embedding_model=info.get("model_name", "unknown"),
         embedding_device=info.get("device", "unknown"),
-        ollama_available=(available := summarizer.llm_available()),
-        ollama_model=summarizer.model,
-        summary_mode="ollama" if available else "template",
+        llm_provider=summarizer.provider,
+        llm_model=summarizer.model,
+        llm_available=available,
+        summary_mode="llm" if available else "template",
     )

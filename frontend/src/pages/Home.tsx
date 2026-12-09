@@ -1,14 +1,11 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useMutation } from '@tanstack/react-query'
 import { motion, AnimatePresence, type Variants } from 'framer-motion'
 import { ArrowRight, Loader2 } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
-import { getErrorMessage, rankCandidates } from '../api/client'
 import { DropZone } from '../components/upload/DropZone'
 import { FileList } from '../components/upload/FileList'
 import { RankProgressBar } from '../components/upload/RankProgressBar'
-import type { RankProgress } from '../types'
 
 const MIN_JD_CHARS = 50
 
@@ -30,27 +27,14 @@ const WEIGHTS = [
 
 export default function Home() {
   const navigate = useNavigate()
-  const { jobDescription, setJobDescription, files, setResults } = useAppStore()
+  const { jobDescription, setJobDescription, files, run, startRanking, cancelRanking } = useAppStore()
   const [validationError, setValidationError] = useState<string | null>(null)
-  const [progress, setProgress] = useState<RankProgress | null>(null)
-  const abort = useRef<AbortController | null>(null)
 
-  const rank = useMutation({
-    mutationFn: () => {
-      abort.current = new AbortController()
-      return rankCandidates(jobDescription, files, setProgress, 10, abort.current.signal)
-    },
-    onMutate: () => setProgress(null),
-    onSuccess: (result) => {
-      setResults(result)
-      window.scrollTo(0, 0)
-      navigate('/results')
-    },
-  })
-
-  const isLoading = rank.isPending
-  const cancelled = rank.error instanceof Error && rank.error.name === 'AbortError'
-  const error = validationError ?? (rank.isError && !cancelled ? getErrorMessage(rank.error) : null)
+  // Only the reading + scoring part happens here; the results page opens as
+  // soon as scores are in, and assessments stream into it.
+  const isLoading = run.status === 'ranking'
+  const error = validationError ?? (run.status === 'error' ? run.error : null)
+  const progress = run.progress
   const jdLength = jobDescription.trim().length
 
   const handleSubmit = () => {
@@ -63,7 +47,10 @@ export default function Home() {
       return
     }
     setValidationError(null)
-    rank.mutate()
+    startRanking(() => {
+      window.scrollTo(0, 0)
+      navigate('/results')
+    })
   }
 
   return (
@@ -203,7 +190,7 @@ export default function Home() {
             </motion.button>
             {isLoading && (
               <button
-                onClick={() => abort.current?.abort()}
+                onClick={cancelRanking}
                 className="label self-end py-1 hover:text-accent transition-colors"
               >
                 Cancel

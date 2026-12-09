@@ -54,7 +54,7 @@
           "ranking"
         ],
         "summary": "Rank Candidates Stream",
-        "description": "Same as /rank, streamed as Server-Sent Events:\n\n- `progress`: {\"stage\": \"extracting\" | \"ranking\" | \"enriching\" | \"assessing\", \"done\", \"total\"}\n- `result`: the RankResponse JSON (last event on success)\n- `error`: {\"detail\": \"...\"} (last event on failure)\n\nRequest validation errors are returned as normal HTTP errors before the stream starts.",
+        "description": "Same as /rank, streamed as Server-Sent Events:\n\n- `progress`: {\"stage\": \"extracting\" | \"ranking\" | \"assessing\", \"done\", \"total\"}\n- `ranked`: a RankResponse as soon as scoring is done, before any assessment\n  (every candidate's summary_source is \"pending\")\n- `assessment`: an AssessmentUpdate for one candidate, matched by `rank`\n- `result`: the complete RankResponse (last event on success)\n- `error`: {\"detail\": \"...\"} (last event on failure)\n\nRequest validation errors are returned as normal HTTP errors before the stream starts.",
         "operationId": "rank_candidates_stream_api_rank_stream_post",
         "requestBody": {
           "content": {
@@ -134,7 +134,7 @@
           "health"
         ],
         "summary": "Health Check",
-        "description": "Return current model status and Ollama availability.",
+        "description": "Return model status and whether LLM assessments are available.",
         "operationId": "health_check_api_health_get",
         "responses": {
           "200": {
@@ -356,10 +356,22 @@
             "type": "string",
             "enum": [
               "llm",
-              "template"
+              "template",
+              "pending"
             ],
             "title": "Summary Source",
             "default": "template"
+          },
+          "summary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary Model"
           },
           "contact": {
             "$ref": "#/components/schemas/ContactInfo"
@@ -509,16 +521,24 @@
             "type": "string",
             "title": "Embedding Device"
           },
-          "ollama_available": {
-            "type": "boolean",
-            "title": "Ollama Available"
-          },
-          "ollama_model": {
+          "llm_provider": {
             "type": "string",
-            "title": "Ollama Model"
+            "title": "Llm Provider"
+          },
+          "llm_model": {
+            "type": "string",
+            "title": "Llm Model"
+          },
+          "llm_available": {
+            "type": "boolean",
+            "title": "Llm Available"
           },
           "summary_mode": {
             "type": "string",
+            "enum": [
+              "llm",
+              "template"
+            ],
             "title": "Summary Mode"
           }
         },
@@ -527,8 +547,9 @@
           "status",
           "embedding_model",
           "embedding_device",
-          "ollama_available",
-          "ollama_model",
+          "llm_provider",
+          "llm_model",
+          "llm_available",
           "summary_mode"
         ],
         "title": "HealthResponse"

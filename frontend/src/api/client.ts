@@ -1,4 +1,4 @@
-import type { HealthResponse, RankProgress, RankResponse } from '../types'
+import type { AssessmentUpdate, HealthResponse, RankProgress, RankResponse } from '../types'
 
 const BASE = '/api'
 
@@ -43,14 +43,23 @@ async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<[st
   }
 }
 
+export interface RankHandlers {
+  onProgress?: (progress: RankProgress) => void
+  /** Scoring is done: the full ranked list, with assessments still pending. */
+  onRanked?: (ranked: RankResponse) => void
+  /** One candidate's assessment finished. */
+  onAssessment?: (update: AssessmentUpdate) => void
+}
+
 /**
- * Rank resumes against a job description, reporting progress as the backend
- * works (LLM assessments can take several seconds per candidate).
+ * Rank resumes against a job description. The ranking arrives first (about a
+ * second); assessments follow one by one as the LLM writes them. Resolves
+ * with the complete result.
  */
 export async function rankCandidates(
   jobDescription: string,
   files: File[],
-  onProgress: (progress: RankProgress) => void,
+  handlers: RankHandlers = {},
   topK = 10,
   signal?: AbortSignal,
 ): Promise<RankResponse> {
@@ -69,7 +78,9 @@ export async function rankCandidates(
   if (!res.ok || !res.body) throw await errorFrom(res)
 
   for await (const [event, data] of readEvents(res.body)) {
-    if (event === 'progress') onProgress(data as RankProgress)
+    if (event === 'progress') handlers.onProgress?.(data as RankProgress)
+    else if (event === 'ranked') handlers.onRanked?.(data as RankResponse)
+    else if (event === 'assessment') handlers.onAssessment?.(data as AssessmentUpdate)
     else if (event === 'result') return data as RankResponse
     else if (event === 'error') throw new ApiError(detailMessage(data, 'Processing failed.'))
   }

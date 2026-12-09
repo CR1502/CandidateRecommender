@@ -8,7 +8,15 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from candidate_recommender.core.llm import LLMError, OllamaClient, model_is_installed
+from candidate_recommender.core.llm import (
+    LLMError,
+    OllamaClient,
+    OpenAICompatClient,
+    RateLimiter,
+    make_llm_client,
+    model_is_installed,
+    strict_schema,
+)
 
 INSTALLED = ["gemma4:12b", "llama3.2:latest", "hf.co/google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0"]
 
@@ -136,3 +144,188 @@ class TestGenerateJson:
             with pytest.raises(LLMError, match="not reachable"):
                 client.generate_json("hi", self.SCHEMA)
         assert client._available is False
+
+
+# ----------------------------------------------------------------------
+# Hosted (OpenAI-compatible) client
+# ----------------------------------------------------------------------
+
+
+ASSESS_SCHEMA = {
+    "type": "object",
+    "title": "Reply",
+    "properties": {
+        "ok": {"type": "boolean"},
+        "items": {"type": "array", "items": {"type": "string"}, "maxItems": 3},
+    },
+    "required": ["ok"],
+}
+
+
+def _chat_response(content: str, finish="stop", status=200, headers=None):
+    resp = Mock(status_code=status, ok=status < 400, text=content, headers=headers or {})
+    resp.json.return_value = {
+        "choices": [{"message": {"content": content}, "finish_reason": finish}]
+    }
+    return resp
+
+
+def _hosted(**kw) -> OpenAICompatClient:
+    return OpenAICompatClient("https://api.example.test/v1", "key", "m", provider="groq", **kw)
+
+
+def test_strict_schema_requires_everything_and_drops_unsupported_keywords():
+    out = strict_schema(ASSESS_SCHEMA)
+    assert out["required"] == ["ok", "items"]
+    assert out["additionalProperties"] is False
+    assert "title" not in out and "maxItems" not in out["properties"]["items"]
+
+
+class TestHostedGenerate:
+    def test_request_shape(self):
+        client = _hosted(reasoning_effort="low", reasoning_tokens=500)
+        with patch.object(
+            client._session, "post", return_value=_chat_response('{"ok": true}')
+        ) as post:
+            assert client.generate_json("hi", ASSESS_SCHEMA, system="sys", num_predict=300) == {
+                "ok": True
+            }
+        body = post.call_args.kwargs["json"]
+        assert post.call_args.args[0] == "https://api.example.test/v1/chat/completions"
+        assert post.call_args.kwargs["headers"]["Authorization"] == "Bearer key"
+        assert body["messages"] == [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "hi"},
+        ]
+        assert body["response_format"]["type"] == "json_schema"
+        assert body["response_format"]["json_schema"]["strict"] is True
+        assert body["max_completion_tokens"] == 800  # reply budget + reasoning allowance
+        assert body["reasoning_effort"] == "low"
+
+    def test_falls_back_to_json_object_mode_and_remembers(self):
+        client = _hosted()
+        rejected = _chat_response("response_format json_schema is not supported", status=400)
+        ok = _chat_response('{"ok": true}')
+        with patch.object(client._session, "post", side_effect=[rejected, ok, ok]) as post:
+            client.generate_json("a", ASSESS_SCHEMA)
+            client.generate_json("b", ASSESS_SCHEMA)
+        formats = [c.kwargs["json"]["response_format"]["type"] for c in post.call_args_list]
+        assert formats == ["json_schema", "json_object", "json_object"]
+        assert "JSON Schema" in post.call_args_list[1].kwargs["json"]["messages"][0]["content"]
+
+    def test_retries_rate_limits_using_retry_after(self):
+        client = _hosted()
+        limited = _chat_response("slow down", status=429, headers={"retry-after": "1.5"})
+        with (
+            patch.object(
+                client._session, "post", side_effect=[limited, _chat_response('{"ok": true}')]
+            ),
+            patch("candidate_recommender.core.llm.time.sleep") as sleep,
+        ):
+            assert client.generate_json("hi", ASSESS_SCHEMA) == {"ok": True}
+        sleep.assert_called_once_with(1.5)
+
+    def test_gives_up_after_retries(self):
+        client = _hosted(max_retries=1)
+        limited = _chat_response("slow down", status=429)
+        with (
+            patch.object(client._session, "post", return_value=limited),
+            patch("candidate_recommender.core.llm.time.sleep"),
+        ):
+            with pytest.raises(LLMError, match="rate limit"):
+                client.generate_json("hi", ASSESS_SCHEMA)
+
+    def test_truncated_reply_raises(self):
+        client = _hosted()
+        with patch.object(client._session, "post", return_value=_chat_response('{"ok"', "length")):
+            with pytest.raises(LLMError, match="truncated"):
+                client.generate_json("hi", ASSESS_SCHEMA)
+
+    def test_identical_requests_are_cached(self):
+        client = _hosted()
+        with patch.object(
+            client._session, "post", return_value=_chat_response('{"ok": true}')
+        ) as post:
+            client.generate_json("same", ASSESS_SCHEMA)
+            client.generate_json("same", ASSESS_SCHEMA)
+        assert post.call_count == 1
+
+
+class TestHostedAvailability:
+    def _models(self, status=200, ids=("m",)):
+        resp = Mock(status_code=status, ok=status < 400)
+        resp.json.return_value = {"data": [{"id": i} for i in ids]}
+        return resp
+
+    def test_no_key_means_unavailable_without_a_request(self):
+        client = OpenAICompatClient("https://x/v1", None, "m")
+        with patch.object(client._session, "get") as get:
+            assert not client.is_available()
+        get.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "status, ids, expected",
+        [(200, ("m", "other"), True), (200, ("other",), False), (401, (), False)],
+        ids=["listed", "model-missing", "bad-key"],
+    )
+    def test_checks_key_and_model(self, status, ids, expected):
+        client = _hosted()
+        with patch.object(client._session, "get", return_value=self._models(status, ids)):
+            assert client.is_available() is expected
+
+
+class TestRateLimiter:
+    def test_unlimited_never_waits(self):
+        limiter = RateLimiter(None, None)
+        assert all(limiter.acquire(10_000) == 0 for _ in range(100))
+
+    def test_blocks_when_requests_per_minute_are_used_up(self):
+        limiter = RateLimiter(requests_per_minute=2, tokens_per_minute=None)
+        clock = [1000.0]
+        with (
+            patch("candidate_recommender.core.llm.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                limiter._cond,
+                "wait",
+                side_effect=lambda timeout: clock.__setitem__(0, clock[0] + timeout),
+            ),
+        ):
+            limiter.acquire(1)
+            limiter.acquire(1)
+            waited = limiter.acquire(1)  # must wait for the first request to age out
+        assert waited == pytest.approx(60, abs=0.1)
+
+    def test_token_budget(self):
+        limiter = RateLimiter(requests_per_minute=None, tokens_per_minute=1000)
+        clock = [0.0]
+        with (
+            patch("candidate_recommender.core.llm.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(
+                limiter._cond,
+                "wait",
+                side_effect=lambda timeout: clock.__setitem__(0, clock[0] + timeout),
+            ),
+        ):
+            assert limiter.acquire(600) == 0
+            assert limiter.acquire(600) == pytest.approx(60, abs=0.1)
+
+
+def test_factory_builds_hosted_client_from_settings(monkeypatch):
+    from candidate_recommender.config import Settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "cerebras")
+    monkeypatch.setenv("CEREBRAS_API_KEY", "csk-test")
+    monkeypatch.setenv("LLM_REQUESTS_PER_MINUTE", "5")
+    client = make_llm_client(Settings(_env_file=None))
+    assert isinstance(client, OpenAICompatClient)
+    assert client.provider == "cerebras" and client.model == "gpt-oss-120b"
+    assert client.base_url == "https://api.cerebras.ai/v1" and client.api_key == "csk-test"
+    assert client.reasoning_effort == "low" and client.limiter.rpm == 5
+
+
+def test_factory_defaults_to_ollama(monkeypatch):
+    from candidate_recommender.config import Settings
+
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    client = make_llm_client(Settings(_env_file=None))
+    assert isinstance(client, OllamaClient) and client.model == "gemma4:12b"

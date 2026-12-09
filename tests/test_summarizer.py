@@ -177,3 +177,11 @@ class TestExtractSkills:
     def test_falls_back_to_registry(self, offline_llm):
         skills = CandidateSummarizer(client=offline_llm).extract_skills("Python and Docker")
         assert skills == ["Python", "Docker"]
+
+
+def test_extra_list_items_from_hosted_models_are_trimmed_not_rejected():
+    many = [f"point {i}" for i in range(6)]
+    summarizer, _ = summarizer_with(llm_reply(strengths=many, gaps=many))
+    result = summarizer.assess(JOB, RESUME, 0.8)
+    assert result.source == "llm"
+    assert len(result.strengths) == 3 and len(result.gaps) == 3

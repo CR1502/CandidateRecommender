@@ -1,6 +1,7 @@
 """
-Candidate fit assessments via a local LLM (Ollama), with a deterministic
-template fallback when Ollama isn't running.
+Candidate fit assessments via an LLM (local Ollama, or a hosted API such as
+Groq or Cerebras; see llm.py), with a deterministic template fallback when no
+LLM is available.
 
 One structured call per candidate returns a summary, strengths, gaps,
 matching skills, and a hiring recommendation. Before the resume reaches the
@@ -14,6 +15,8 @@ Setup:
 
 Any Ollama model works via OLLAMA_MODEL, including GGUF builds straight from
 Hugging Face (e.g. hf.co/google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0).
+
+Hosted: LLM_PROVIDER=groq and GROQ_API_KEY=... (or cerebras / openai).
 """
 
 from __future__ import annotations
@@ -24,10 +27,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Literal
 
 from loguru import logger
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from .experience import candidate_years
-from .llm import LLMError, OllamaClient
+from .llm import LLMClient, LLMError, OllamaClient, make_llm_client
 from .redact import neutralise_tags, redact_pii
 from .text_cleaner import TextCleaner
 
@@ -61,6 +64,14 @@ class _LLMAssessment(BaseModel):
         max_length=12, description="Short skill names the job asks for and the resume shows"
     )
     recommendation: Recommendation
+
+    @field_validator("strengths", "gaps", "matching_skills", mode="before")
+    @classmethod
+    def _trim(cls, items: Any, info) -> Any:
+        # Ollama enforces the length limits while generating; hosted strict
+        # modes don't support maxItems, so a model may return extras. Keep the first N.
+        limit = {"strengths": 3, "gaps": 3, "matching_skills": 12}[info.field_name]
+        return items[:limit] if isinstance(items, list) else items
 
 
 _SCHEMA = _LLMAssessment.model_json_schema()
@@ -97,9 +108,9 @@ class CandidateSummarizer:
     """
     Generate concise, factual fit assessments for candidates.
 
-    Uses Ollama when it's reachable and the model is pulled (re-checked
-    periodically, so starting Ollama later needs no restart); otherwise a
-    rule-based, deterministic template.
+    Uses the LLM client when it's available (re-checked periodically, so
+    starting Ollama later needs no restart); otherwise a rule-based,
+    deterministic template.
     """
 
     def __init__(
@@ -108,7 +119,7 @@ class CandidateSummarizer:
         model: str = "gemma4:12b",
         timeout: float = 180,
         *,
-        client: OllamaClient | None = None,
+        client: LLMClient | None = None,
         concurrency: int = 1,
         redact: bool = True,
     ):
@@ -118,17 +129,19 @@ class CandidateSummarizer:
 
     @classmethod
     def from_settings(cls, settings) -> CandidateSummarizer:
-        client = OllamaClient(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_model,
-            timeout=settings.ollama_timeout,
-            num_ctx=settings.llm_num_ctx,
+        return cls(
+            client=make_llm_client(settings),
+            concurrency=settings.resolved_llm_concurrency,
+            redact=settings.redact_pii,
         )
-        return cls(client=client, concurrency=settings.llm_concurrency, redact=settings.redact_pii)
 
     @property
     def model(self) -> str:
         return self.client.model
+
+    @property
+    def provider(self) -> str:
+        return getattr(self.client, "provider", "ollama")
 
     def llm_available(self) -> bool:
         return self.client.is_available()
@@ -173,26 +186,12 @@ class CandidateSummarizer:
         )  # fmt: skip
         return Assessment(summary=summary, matching_skills=matching_skills, source="template")
 
-    def batch_assess(
-        self,
-        candidates: list[dict[str, Any]],
-        job_description: str,
-        progress: ProgressCallback | None = None,
-    ) -> list[dict[str, Any]]:
-        """
-        Assess each candidate (in parallel, `concurrency` at a time) and add
-        fit_summary, strengths, gaps, recommendation, summary_source, and the
-        merged matching_skills to each dict. `progress(done, total)` is called
-        as each finishes.
-        """
-        use_llm = self.llm_available()
-        logger.info(
-            f"Assessing {len(candidates)} candidates with "
-            f"{'Ollama model ' + self.model if use_llm else 'template summaries'}"
-        )
-
-        def run(candidate: dict[str, Any]) -> Assessment:
-            contact = candidate.get("contact") or {}
+    def assess_candidate(
+        self, candidate: dict[str, Any], job_description: str, use_llm: bool | None = None
+    ) -> Assessment:
+        """Assess one ranked candidate dict (as produced by the pipeline). Never raises."""
+        contact = candidate.get("contact") or {}
+        try:
             return self.assess(
                 job_description=job_description,
                 # Raw text: keeps line breaks for date parsing, and "%"
@@ -205,31 +204,56 @@ class CandidateSummarizer:
                 redact_extra=[contact.get("location")],
                 use_llm=use_llm,
             )
+        except Exception as e:
+            logger.error(f"Assessment error for {candidate.get('filename')}: {e}")
+            pct = candidate.get("percentage_score", 0.0)
+            return Assessment(
+                summary=f"Candidate scored {pct:.1f}% overall match with this role.",
+                matching_skills=candidate.get("matching_skills") or [],
+                source="template",
+            )
 
+    def apply(self, candidate: dict[str, Any], result: Assessment) -> None:
+        """Write an assessment's fields onto a candidate dict."""
+        candidate.update(
+            fit_summary=result.summary,
+            strengths=result.strengths,
+            gaps=result.gaps,
+            recommendation=result.recommendation,
+            summary_source=result.source,
+            summary_model=f"{self.provider}/{self.model}" if result.source == "llm" else None,
+            matching_skills=result.matching_skills,
+        )
+
+    def workers(self, use_llm: bool) -> int:
+        """How many candidates to assess at once."""
+        return self.concurrency if use_llm else 1
+
+    def batch_assess(
+        self,
+        candidates: list[dict[str, Any]],
+        job_description: str,
+        progress: ProgressCallback | None = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Assess each candidate (in parallel, `concurrency` at a time) and add
+        fit_summary, strengths, gaps, recommendation, summary_source,
+        summary_model, and the merged matching_skills to each dict.
+        `progress(done, total)` is called as each finishes.
+        """
+        use_llm = self.llm_available()
+        logger.info(
+            f"Assessing {len(candidates)} candidates with "
+            f"{f'{self.provider} model {self.model}' if use_llm else 'template summaries'}"
+        )
         total, done = len(candidates), 0
-        workers = self.concurrency if use_llm else 1
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(run, c): c for c in candidates}
+        with ThreadPoolExecutor(max_workers=self.workers(use_llm)) as pool:
+            futures = {
+                pool.submit(self.assess_candidate, c, job_description, use_llm): c
+                for c in candidates
+            }
             for future in as_completed(futures):
-                candidate = futures[future]
-                try:
-                    result = future.result()
-                except Exception as e:
-                    logger.error(f"Assessment error for {candidate.get('filename')}: {e}")
-                    pct = candidate.get("percentage_score", 0.0)
-                    result = Assessment(
-                        summary=f"Candidate scored {pct:.1f}% overall match with this role.",
-                        matching_skills=candidate.get("matching_skills") or [],
-                        source="template",
-                    )
-                candidate.update(
-                    fit_summary=result.summary,
-                    strengths=result.strengths,
-                    gaps=result.gaps,
-                    recommendation=result.recommendation,
-                    summary_source=result.source,
-                    matching_skills=result.matching_skills,
-                )
+                self.apply(futures[future], future.result())
                 done += 1
                 if progress:
                     progress(done, total)
@@ -423,7 +447,7 @@ Return JSON with:
 
         summary = f"{s1} {s2} {s3}"
         if enriched_context:
-            summary += " Additional context from online profiles is available but requires Ollama for full analysis."
+            summary += " Additional context from online profiles is available but needs the LLM for full analysis."
         return summary
 
 

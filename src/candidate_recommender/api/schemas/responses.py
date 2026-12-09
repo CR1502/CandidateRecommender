@@ -4,6 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+Recommendation = Literal["Strong Yes", "Yes", "Maybe", "No"]
+SummarySource = Literal["llm", "template", "pending"]
+
 
 class ContactInfo(BaseModel):
     email: str | None = None
@@ -31,9 +34,24 @@ class CandidateResult(BaseModel):
     fit_summary: str
     strengths: list[str] = []
     gaps: list[str] = []
-    recommendation: Literal["Strong Yes", "Yes", "Maybe", "No"] | None = None
-    summary_source: Literal["llm", "template"] = "template"
+    recommendation: Recommendation | None = None
+    # "pending": ranked, assessment not written yet (streaming only)
+    summary_source: SummarySource = "template"
+    summary_model: str | None = None  # "provider/model" when the LLM wrote it
     contact: ContactInfo
+
+
+class AssessmentUpdate(BaseModel):
+    """One candidate's finished assessment (`assessment` event on /rank/stream)."""
+
+    rank: int
+    fit_summary: str
+    strengths: list[str]
+    gaps: list[str]
+    recommendation: Recommendation | None
+    summary_source: SummarySource
+    summary_model: str | None
+    matching_skills: list[str]
 
 
 class RankResponse(BaseModel):
@@ -53,6 +71,7 @@ class HealthResponse(BaseModel):
     status: str
     embedding_model: str
     embedding_device: str
-    ollama_available: bool
-    ollama_model: str
-    summary_mode: str  # "ollama" | "template"
+    llm_provider: str  # "ollama" | "groq" | "cerebras" | "openai"
+    llm_model: str
+    llm_available: bool
+    summary_mode: Literal["llm", "template"]
