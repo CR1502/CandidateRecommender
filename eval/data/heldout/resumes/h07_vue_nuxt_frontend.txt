@@ -1,0 +1,18 @@
+Sofía Marín
+Valencia, Spain · sofia.marin@example.com · https://sofiamarin.example.com
+
+Frontend Developer — Viajalia (travel booking)                          2021 – Present
+- Build the booking flow and search results in Vue 3 (Composition API), TypeScript and Nuxt 3 with server-side rendering
+- Maintain our internal Vue component library styled with Tailwind CSS
+- Raised Lighthouse performance scores on search pages from 54 to 88
+- Unit tests with Vitest, end-to-end tests with Cypress
+
+Junior Frontend Developer — Estudio Brisa (agency)                      2019 – 2021
+- Built client sites and two small dashboards in React (hooks, Context) and plain JavaScript
+- Responsive HTML and CSS layouts from designers' Figma files
+
+Education
+Grado en Ingeniería Informática, Universitat Politècnica de València, 2019
+
+Skills
+Vue 3, Nuxt 3, TypeScript, JavaScript, React, HTML, CSS, Tailwind CSS, Pinia, Vitest, Cypress, Figma

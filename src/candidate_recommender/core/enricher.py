@@ -23,6 +23,10 @@ from loguru import logger
 
 try:
     import requests as _requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.connection import HTTPConnection, HTTPSConnection
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+    from urllib3.exceptions import NewConnectionError
 
     _HAS_REQUESTS = True
 except ImportError:
@@ -87,13 +91,64 @@ def is_public_url(url: str) -> bool:
         infos = socket.getaddrinfo(parsed.hostname, parsed.port or None)
     except (socket.gaierror, UnicodeError, ValueError):
         return False
-    if not infos:
-        return False
-    for info in infos:
-        addr = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        if not addr.is_global or addr.is_multicast:
-            return False
-    return True
+    return bool(infos) and all(_is_public_ip(info[4][0]) for info in infos)
+
+
+def _is_public_ip(ip: str) -> bool:
+    addr = ipaddress.ip_address(ip.split("%", 1)[0])
+    return addr.is_global and not addr.is_multicast
+
+
+if _HAS_REQUESTS:
+
+    class _PublicPeerMixin:
+        """
+        Refuse a connection whose socket reached a non-public address.
+
+        is_public_url() checks DNS before a request, but the connection then
+        resolves the name again, and a hostile DNS server can answer
+        differently the second time (DNS rebinding). This runs on the
+        connected socket, before anything is sent.
+        """
+
+        def _new_conn(self):
+            sock = super()._new_conn()
+            peer = sock.getpeername()[0]
+            if not _is_public_ip(peer):
+                sock.close()
+                raise NewConnectionError(self, f"Blocked connection to non-public address {peer}")
+            return sock
+
+    class _PublicHTTPConnection(_PublicPeerMixin, HTTPConnection):
+        pass
+
+    class _PublicHTTPSConnection(_PublicPeerMixin, HTTPSConnection):
+        pass
+
+    class _PublicHTTPPool(HTTPConnectionPool):
+        ConnectionCls = _PublicHTTPConnection
+
+    class _PublicHTTPSPool(HTTPSConnectionPool):
+        ConnectionCls = _PublicHTTPSConnection
+
+    class _PublicOnlyAdapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs):
+            super().init_poolmanager(*args, **kwargs)
+            self.poolmanager.pool_classes_by_scheme = {
+                "http": _PublicHTTPPool,
+                "https": _PublicHTTPSPool,
+            }
+
+
+def _public_session():
+    """A requests session that can only connect to public addresses."""
+    session = _requests.Session()
+    # No proxies from the environment: through a proxy, the socket's peer is
+    # the proxy, so the check above couldn't see the real destination.
+    session.trust_env = False
+    session.mount("http://", _PublicOnlyAdapter())
+    session.mount("https://", _PublicOnlyAdapter())
+    return session
 
 
 def extract_raw_urls(text: str) -> list[str]:
@@ -224,11 +279,12 @@ def fetch_webpage_text(url: str) -> str:
         return ""
 
     try:
+        session = _public_session()
         # Follow redirects by hand so every hop passes the SSRF guard.
         for _ in range(_MAX_REDIRECTS + 1):
             if _is_skipped_domain(_hostname(url)) or not is_public_url(url):
                 return ""
-            r = _requests.get(
+            r = session.get(
                 url,
                 timeout=_TIMEOUT,
                 headers={"User-Agent": "Mozilla/5.0 (compatible; CandidateRecommender/1.0)"},

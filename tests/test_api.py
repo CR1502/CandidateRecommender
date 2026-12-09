@@ -320,6 +320,50 @@ def test_stopping_the_pipeline_skips_assessments_not_yet_started():
     assert len(fake.calls) == 1
 
 
+def test_free_assessment_slots_go_to_the_best_ready_candidate():
+    # The top candidate's links finish last. The first candidate ready takes the
+    # idle slot; once everyone is ready, the best-ranked waiting goes next.
+    fake = FakeLLM(replies=[_cited_reply()] * 5)
+    summarizer = CandidateSummarizer(client=fake, concurrency=1)
+    generate = fake.generate_json
+    first_call_started = threading.Event()
+    all_enriched = threading.Event()
+    enriched = []
+    lock = threading.Lock()
+
+    def first_call_waits_for_everyone(*args, **kwargs):
+        if not fake.calls:
+            first_call_started.set()
+            all_enriched.wait(5)
+            time.sleep(0.05)  # let the pipeline queue the last candidates
+        return generate(*args, **kwargs)
+
+    def enrich_top_candidate_last(candidate):
+        if candidate["rank"] == 1:
+            first_call_started.wait(5)
+        with lock:
+            enriched.append(candidate["rank"])
+            if len(enriched) == 5:
+                all_enriched.set()
+
+    payloads = [
+        (f"c{i}.txt", _resume(f"Person {i}", "Python and Docker, 6 years.")) for i in range(5)
+    ]
+    order = []
+    with (
+        patch("candidate_recommender.api.services.pipeline._enrich", enrich_top_candidate_last),
+        patch.object(fake, "generate_json", side_effect=first_call_waits_for_everyone),
+    ):
+        _run_ranking_sync(
+            JOB, payloads, _engine(), summarizer, top_k=5,
+            on_assessed=lambda update: order.append(update.rank),
+        )  # fmt: skip
+    summarizer.close()
+    assert sorted(order) == [1, 2, 3, 4, 5]
+    assert order[0] != 1  # the idle slot didn't wait for the top candidate's links
+    assert order[1:] == sorted(order[1:])  # then best first, not fetch-finish order
+
+
 def test_two_rankings_share_one_assessment_slot():
     fake = FakeLLM(replies=[_cited_reply()] * 2)
     summarizer = CandidateSummarizer(client=fake, concurrency=1)

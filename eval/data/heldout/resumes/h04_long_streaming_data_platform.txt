@@ -1,0 +1,43 @@
+Renata Vasconcelos
+Lisbon, Portugal · renata.vasconcelos@example.com · https://renatav.example.com
+
+TECHNICAL SKILLS
+Languages: Python, SQL, Scala (working knowledge), Bash
+Processing: Apache Spark (batch and Structured Streaming), Kafka, Kafka Connect, Flink (proof of concept only)
+Orchestration: Airflow 2 (custom operators, dynamic DAGs)
+Warehouses: Snowflake, Redshift, BigQuery
+Modelling and quality: dbt, Great Expectations, data contracts
+Infrastructure: AWS (S3, EMR, MSK, Glue), Terraform, Docker, GitLab CI
+
+EXPERIENCE
+
+Senior Data Engineer — Cestaria (online grocery)                 Lisbon        Sep 2021 – Present
+- Own the clickstream and order-event pipelines: about 3B events a day from Kafka (MSK) into S3 and Snowflake through Spark Structured Streaming
+- Led the migration from Redshift and cron to Airflow and Snowflake; 160 DAGs moved over six months without a missed deadline on finance reports
+- Introduced dbt with tests, exposures and docs for more than 400 models; analysts now open their own pull requests
+- Cut Snowflake spend by 35% by clustering the largest fact tables, making rarely used models incremental, and right-sizing warehouses
+- Designed data contracts between product engineering and the data team, with schema checks in CI
+- Built a small FastAPI service that exposes curated feature tables to the pricing team
+- Mentor two data engineers; run the weekly data quality review with analytics and data science
+
+Data Engineer — Rastro Media (ad tech)                            São Paulo     Mar 2017 – Aug 2021
+- Built Spark jobs on EMR joining bid logs with impressions (about 20TB a day) for billing and advertiser reporting
+- Wrote Kafka consumers in Python and Scala for real-time spend capping
+- Moved scheduling from Oozie to Airflow and wrote custom operators for EMR and Redshift
+- Partnered with data scientists on training datasets for the bid-price model
+- Reduced late-arriving data incidents by adding watermarking and daily reconciliation jobs
+- Wrote the team's first on-call guide for pipeline failures
+
+BI Developer — Credicentro Financeira (consumer lending)          São Paulo     Feb 2014 – Feb 2017
+- SQL Server and SSIS packages for credit-risk reporting
+- Built the first star schema for the collections team and maintained its SSRS reports
+- Python scripts to automate the monthly regulatory file submission
+
+EDUCATION
+B.Sc. Computer Engineering, Universidade de São Paulo, 2013
+
+TALKS
+- "Moving 160 DAGs without breaking finance", Lisbon data engineering meetup, 2023
+
+LANGUAGES
+Portuguese (native), English (fluent), Spanish (conversational)

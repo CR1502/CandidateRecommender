@@ -1,0 +1,27 @@
+Marcus Feldman
+Chicago, IL · marcus.feldman@example.com · (555) 690-4471
+
+SUMMARY
+Backend engineer, eleven years, almost all of it Ruby on Rails and almost all of it about money: subscriptions, invoicing and payouts.
+
+EXPERIENCE
+Staff Engineer — Paycadence (subscription billing)                 Oct 2020 – Present
+- Lead a five-person team that owns the invoicing and dunning engine (Rails 7, PostgreSQL, Sidekiq)
+- Designed the multi-currency ledger and the migration that moved 40M invoices onto it with no downtime
+- Run our Rails apps in Docker on Kubernetes (GKE); own the Datadog dashboards and on-call runbooks
+- Wrote a handful of Python scripts for finance reconciliation exports
+- Lead design reviews and the backend interview loop
+
+Senior Software Engineer — Brightwater Commerce (marketplace)       Jan 2018 – Sep 2020
+- Rails APIs for marketplace payouts and integrations with card processors and ACH providers
+- PostgreSQL query tuning and Redis caching for the seller dashboard
+- Moved background jobs from Resque to Sidekiq
+
+Software Engineer — Lakeshore Logistics                              Jun 2015 – Dec 2017
+- Rails and some Java for the route-planning back office
+
+EDUCATION
+B.S. Computer Engineering, University of Illinois Urbana-Champaign, 2015
+
+SKILLS
+Ruby, Rails, PostgreSQL, Redis, Sidekiq, Kafka (consumers), Docker, Kubernetes, GCP, Datadog, REST and GraphQL APIs, Python (scripting)

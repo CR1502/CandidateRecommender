@@ -1,0 +1,42 @@
+Grace Adeyemi
+Toronto, ON · grace.adeyemi@example.com · (555) 813-5520 · https://graceadeyemi.example.com
+
+PROFILE
+Data engineer who started out in public accounting. I moved from auditing numbers to building the pipelines that produce them, and I still think about reconciliation first.
+
+EXPERIENCE
+
+Data Engineer — Larkspur Retail Group                                Aug 2024 – Present
+- Build and maintain Airflow DAGs that load point-of-sale, inventory and loyalty data into Snowflake (about 60 DAGs)
+- Own roughly 120 dbt models for the merchandising domain: staging, marts, tests and docs
+- Wrote my first PySpark jobs on Databricks for SKU-level demand aggregates; fixed a skewed join that took a nightly job from 3 hours to 40 minutes
+- Added freshness and row-count checks with dbt tests and Slack alerts; data issues reported by analysts dropped by about half
+- Moved 25 legacy cron SQL jobs from the finance Redshift cluster into Airflow and Snowflake, with dbt tests on every model
+- Wrote small Python utilities the team now shares: a DAG factory for vendor SFTP feeds and a library of reconciliation checks
+- Work with analysts and the forecasting data scientists on new datasets and run fortnightly office hours
+
+Senior Financial Data Analyst — Larkspur Retail Group                Mar 2020 – Jul 2024
+- Automated the month-end close reconciliation in Python and SQL, replacing 40 Excel workbooks
+- Built Redshift tables and scheduled SQL jobs for finance reporting; this is where I started writing pipelines
+- Moved finance dashboards from Excel to Tableau
+- Wrote the SQL behind the gross margin bridge used in quarterly board packs
+- Took the internal Python and Spark courses and shadowed the data platform team before transferring
+
+Senior Associate, Audit — Whitmore & Kaye LLP                        Sep 2016 – Feb 2020
+- Audited retail and consumer-goods clients and led fieldwork teams of three to five
+- Used IDEA and SQL to test full populations of journal entries instead of samples
+- Trained new staff on data-driven audit procedures
+
+Staff Accountant — Fairview Property Group                           Jul 2014 – Aug 2016
+- Accounts payable and receivable, monthly accruals, bank reconciliations
+
+SELECTED PROJECT
+Loyalty reconciliation (2025): nightly match of about 18M loyalty transactions against point-of-sale records in Snowflake, with mismatches routed to store operations. Found a till integration bug that had been dropping points for six months.
+
+EDUCATION
+Bachelor of Commerce (Accounting), University of Toronto, 2014
+Chartered Professional Accountant (CPA), 2017
+Certificate in Data Engineering, continuing education program, 2023
+
+SKILLS
+SQL, Python, Airflow, dbt, Snowflake, Redshift, PySpark, Databricks, Git, Tableau, Excel

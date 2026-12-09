@@ -1,0 +1,19 @@
+Yuki Tanabe
+San Jose, CA — yuki.tanabe@example.com — (555) 267-9013
+
+Machine Learning Engineer, Sightline Robotics (warehouse vision)                Sep 2021 – Present
+- Train and deploy detection and segmentation models (PyTorch, Detectron2, YOLOv8) for pick-and-place robots
+- Built the training pipeline on Kubernetes with Kubeflow; experiment tracking and model registry in MLflow
+- Quantised and exported models to TensorRT; p95 inference latency on Jetson devices down from 85ms to 31ms
+- Own model monitoring: drift checks and a weekly review of failed picks
+- Since early 2026: fine-tuned a sentence-transformer to match free-text item descriptions to SKUs and built embedding search over 2M product records with FAISS; my first work with HuggingFace Transformers
+
+Computer Vision Engineer, Optiqa (medical imaging startup)                      Jun 2019 – Aug 2021
+- U-Net segmentation for retinal scans; data augmentation and evaluation with clinicians
+- Docker-based inference service on AWS
+
+Education
+M.S. Electrical Engineering (computer vision), San Jose State University, 2019
+
+Skills
+Python, PyTorch, Detectron2, OpenCV, sentence-transformers, HuggingFace Transformers, FAISS, MLflow, Kubeflow, Docker, Kubernetes, TensorRT, AWS

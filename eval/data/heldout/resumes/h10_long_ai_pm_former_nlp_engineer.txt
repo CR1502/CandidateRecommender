@@ -1,0 +1,39 @@
+Lukas Brenner
+Berlin, Germany | lukas.brenner@example.com | https://lukasbrenner.example.com
+
+ABOUT
+Product manager for AI features at a B2B SaaS company. Before moving into product I spent five years as an engineer building NLP systems, and before that I wrote Java. I would like to get back to hands-on engineering.
+
+EXPERIENCE
+
+Senior Product Manager, AI — Formwerk (contract management SaaS)                Apr 2022 – Present
+- Own the roadmap for clause extraction, contract Q&A and AI-drafted redlines, working with three ML engineers and five application engineers
+- Wrote the evaluation rubric and golden datasets we use to compare vendor LLMs against our own fine-tuned models
+- Ran discovery interviews with more than 40 legal operations customers and turned the top requests into the 2024 roadmap
+- Launched contract Q&A to 900 accounts; worked with legal on data retention and model-vendor terms
+- Set pricing and packaging for the AI add-on with sales and finance
+
+Machine Learning Engineer, later Senior ML Engineer — Sprachwerk Analytics (customer feedback analytics)    Feb 2017 – Mar 2022
+- Built the aspect-based sentiment model for German and English reviews, moving it from CRF features to fine-tuned BERT in 2019 (PyTorch, HuggingFace Transformers)
+- Trained multilingual XLM-R classifiers for topic tagging across 11 languages and ran error analysis with the annotation team
+- Built a semantic search prototype with sentence embeddings and FAISS in 2021 that later became the "similar feedback" feature
+- Wrote the training and evaluation pipelines (PyTorch, DVC); packaged models in Docker and deployed them on Kubernetes behind a gRPC service
+- Added production monitoring for label drift and per-language accuracy
+- Co-authored a workshop paper on aspect-based sentiment analysis for German (2020)
+
+Software Engineer — Hansa Logistik IT                                            Sep 2013 – Jan 2017
+- Java and Spring back-office services for freight booking
+- Oracle database work and SOAP integrations with carriers
+- Built a rule-based address normaliser, which is what got me interested in NLP
+
+EDUCATION
+M.Sc. Computational Linguistics, Universität Stuttgart, 2013
+B.A. Linguistics and Computer Science, Universität Potsdam, 2011
+
+SKILLS
+Product: discovery, roadmapping, PRDs, evaluation design, pricing
+ML: Python, PyTorch, HuggingFace Transformers, scikit-learn, spaCy, FAISS, DVC, Docker, Kubernetes
+Other: Java, Spring, SQL
+
+LANGUAGES
+German (native), English (fluent)

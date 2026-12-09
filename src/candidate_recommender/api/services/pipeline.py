@@ -11,6 +11,7 @@ results in about a second while the LLM writes notes.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import io
 import re
 import threading
@@ -152,9 +153,11 @@ def _run_ranking_sync(
         return response(ranked)
 
     # --- 4. Per candidate: follow GitHub/portfolio links, then assess ---
-    # Pipelined: a candidate's assessment starts as soon as its own links are
-    # fetched, not after everyone's. Enrichment only feeds the LLM, so it's
-    # skipped when summaries come from the template.
+    # Pipelined: a candidate can be assessed as soon as its own links are
+    # fetched, not after everyone's. Each free assessment slot goes to the
+    # best-ranked candidate that's ready, so notes arrive best first rather
+    # than in whatever order the fetches finished. Enrichment only feeds the
+    # LLM, so it's skipped when summaries come from the template.
     use_llm = summarizer.llm_available()
     total = len(ranked)
     progress("assessing", 0, total)
@@ -183,6 +186,17 @@ def _run_ranking_sync(
         if not stopped()
         else {}
     )
+    ready: list[tuple[int, dict]] = []  # heap of (rank, candidate) with links fetched
+    in_flight = 0
+
+    def start_ready() -> None:
+        nonlocal in_flight
+        while ready and in_flight < summarizer.concurrency and not stopped():
+            _, candidate = heapq.heappop(ready)
+            job = summarizer.submit_assessment(candidate, job_description, stop)
+            pending[job] = ("assess", candidate)
+            in_flight += 1
+
     try:
         while pending and not stopped():
             finished, _ = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
@@ -191,10 +205,11 @@ def _run_ranking_sync(
                     break
                 kind, candidate = pending.pop(future)
                 if kind == "enrich":
-                    job = summarizer.submit_assessment(candidate, job_description, stop)
-                    pending[job] = ("assess", candidate)
+                    heapq.heappush(ready, (candidate["rank"], candidate))
                 else:
+                    in_flight -= 1
                     publish(candidate, future.result())
+            start_ready()
     finally:
         for future in pending:
             future.cancel()

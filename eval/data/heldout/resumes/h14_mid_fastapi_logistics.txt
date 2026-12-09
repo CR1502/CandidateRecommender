@@ -1,0 +1,21 @@
+Ana Lucía Torres
+Portland, OR · analucia.torres@example.com · (555) 940-2216 · https://atorres.example.com
+
+Software Engineer II — Routewise (freight logistics)               Jun 2023 – Present
+- Build Python APIs with FastAPI and SQLAlchemy for shipment tracking, used by about 300 carriers
+- Designed PostgreSQL tables and indexes for tracking events; moved a slow daily report onto a materialised view
+- Background jobs with Celery and Redis for ETA recalculation
+- Services run in Docker on AWS ECS; wrote our GitHub Actions deploy workflow
+- Added structured logging and Sentry alerts, and joined the on-call rotation
+
+Software Engineer — Routewise                                        Aug 2022 – May 2023
+- Django admin tools for the operations team and Python scripts for carrier data imports
+
+Software Engineering Intern — Cascade Credit Union                    Summer 2021
+- Internal Flask app for loan document uploads
+
+Education
+B.S. Computer Science, Portland State University, 2022
+
+Skills
+Python, FastAPI, Django, Flask, SQLAlchemy, PostgreSQL, Redis, Celery, Docker, AWS (ECS, RDS, S3), GitHub Actions, pytest

@@ -1,0 +1,28 @@
+Kwame Asante
+London, UK
+kwame.asante@example.com · +44 7700 900344 · https://kwame.example.com
+
+Frontend engineer, five years with React and TypeScript. I look after design systems and accessibility.
+
+Experience
+
+Senior Frontend Engineer, Draftboard (collaborative whiteboarding)            Jun 2023 – Present
+- Lead engineer for our design system: 70 React components on Radix primitives and Tailwind CSS, documented in Storybook and used by six product squads
+- Migrated the app shell to the Next.js App Router; largest contentful paint down 41%
+- Built comment threads and presence indicators on the canvas, with optimistic updates over our GraphQL API (Apollo Client)
+- Run accessibility review: axe in CI, manual screen-reader passes, focus management for menus and dialogs
+- Pair with product designers weekly and maintain the Figma-to-token pipeline
+
+Frontend Engineer, Mapleway Learning (edtech)                                 Aug 2021 – May 2023
+- Built the course player and quiz builder in React and TypeScript
+- Introduced React Testing Library and Playwright; flaky test rate dropped from 9% to under 1%
+- Moved the app from Create React App to Vite, then server-rendered the catalogue pages with Next.js
+
+Junior Web Developer, Cobalt Digital (agency)                                 Sep 2020 – Jul 2021
+- HTML, CSS and JavaScript for client sites; first React project in early 2021
+
+Education
+BSc Computer Science, University of Leeds, 2020
+
+Skills
+React, TypeScript, Next.js, Tailwind CSS, Radix UI, Storybook, GraphQL, Apollo Client, Playwright, Vitest, WCAG 2.2, web performance, Figma

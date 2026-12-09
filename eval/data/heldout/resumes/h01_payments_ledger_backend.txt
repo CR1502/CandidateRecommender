@@ -1,0 +1,34 @@
+Daniel Okafor
+Austin, TX | daniel.okafor@example.com | (555) 318-2207 | https://dokafor.example.com
+
+Summary
+Backend engineer with eleven years of professional experience, the last eight in Python. I build and run money-moving systems: ledgers, payouts, reconciliation, and the APIs merchants integrate with. Comfortable owning a service from the design doc to the pager, and I put real time into code review and mentoring.
+
+Experience
+
+Senior Backend Engineer, Tillwise (merchant payments)                     Apr 2021 – Present
+- Tech lead for the payouts API (FastAPI, PostgreSQL 15, SQLAlchemy), which moves about $1.2B a month for 9,000 merchants
+- Redesigned the double-entry ledger schema around an append-only journal; p99 write latency dropped from 480ms to 70ms and the nightly balance check stopped timing out
+- Moved 14 services from ECS to EKS using Helm charts and Argo CD; wrote the runbooks and SLO dashboards (Prometheus, Grafana) the team still uses
+- Built idempotency keys and retry handling for card-network webhooks with Redis and Celery
+- Introduced OpenTelemetry tracing across the payouts path so support can follow a single transfer end to end
+- Run the backend design review and mentor three mid-level engineers, two of whom have since been promoted
+- Primary on-call one week in six; led the postmortem for a 2023 settlement delay and the follow-up work on reconciliation alerts
+
+Backend Engineer, Harbor Mutual (insurance)                                Jan 2018 – Mar 2021
+- Built the claims intake API in Django and Django REST Framework, replacing a SOAP service that brokers had complained about for years
+- Modelled policy and claims data in PostgreSQL; added partitioning and covering indexes that took the adjusters' search page from 9s to under 1s
+- Introduced pytest with factory fixtures and raised coverage on the claims service from 31% to 84%
+- Published claim events to Kafka for the fraud team's consumers
+- Containerised the Django apps with Docker and moved CI from Jenkins to GitLab CI
+- Ran the internal Python reading group for two years
+
+Software Developer, Bluefin Web Studio                                     Jun 2015 – Dec 2017
+- PHP (Laravel) back ends for small e-commerce clients, later moving new projects to Python and Flask
+- Integrated payment gateways and shipping APIs; maintained MySQL databases and the agency's shared hosting
+
+Education
+B.S. Computer Science, Texas State University, 2015
+
+Skills
+Python, FastAPI, Django, Django REST Framework, SQLAlchemy, PostgreSQL, Redis, Celery, Kafka, Docker, Kubernetes (EKS), Helm, Argo CD, AWS (RDS, SQS, S3, IAM), Terraform (reading and small changes), Prometheus, Grafana, OpenTelemetry, pytest
