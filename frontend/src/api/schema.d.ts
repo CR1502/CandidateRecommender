@@ -41,8 +41,11 @@ export interface paths {
          * Rank Candidates Stream
          * @description Same as /rank, streamed as Server-Sent Events:
          *
-         *     - `progress`: {"stage": "extracting" | "ranking" | "enriching" | "assessing", "done", "total"}
-         *     - `result`: the RankResponse JSON (last event on success)
+         *     - `progress`: {"stage": "extracting" | "ranking" | "assessing", "done", "total"}
+         *     - `ranked`: a RankResponse as soon as scoring is done, before any assessment
+         *       (every candidate's summary_source is "pending")
+         *     - `assessment`: an AssessmentUpdate for one candidate, matched by `rank`
+         *     - `result`: the complete RankResponse (last event on success)
          *     - `error`: {"detail": "..."} (last event on failure)
          *
          *     Request validation errors are returned as normal HTTP errors before the stream starts.
@@ -84,7 +87,7 @@ export interface paths {
         };
         /**
          * Health Check
-         * @description Return current model status and Ollama availability.
+         * @description Return model status and whether LLM assessments are available.
          */
         get: operations["health_check_api_health_get"];
         put?: never;
@@ -184,7 +187,9 @@ export interface components {
              * @default template
              * @enum {string}
              */
-            summary_source: "llm" | "template";
+            summary_source: "llm" | "template" | "pending";
+            /** Summary Model */
+            summary_model?: string | null;
             contact: components["schemas"]["ContactInfo"];
         };
         /** ContactInfo */
@@ -223,12 +228,17 @@ export interface components {
             embedding_model: string;
             /** Embedding Device */
             embedding_device: string;
-            /** Ollama Available */
-            ollama_available: boolean;
-            /** Ollama Model */
-            ollama_model: string;
-            /** Summary Mode */
-            summary_mode: string;
+            /** Llm Provider */
+            llm_provider: string;
+            /** Llm Model */
+            llm_model: string;
+            /** Llm Available */
+            llm_available: boolean;
+            /**
+             * Summary Mode
+             * @enum {string}
+             */
+            summary_mode: "llm" | "template";
         };
         /** RankResponse */
         RankResponse: {

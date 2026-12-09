@@ -1,5 +1,5 @@
 """
-LLM assessment evaluation (needs a running Ollama with the model pulled).
+LLM assessment evaluation (needs a working LLM: Ollama, or LLM_PROVIDER + key).
 
 For each job, ranks all eval resumes with the embedding engine, then has the
 LLM assess the top N — the candidates a recruiter would actually read — and
@@ -7,6 +7,7 @@ compares its recommendations with the graded labels in data/qrels.json.
 
     uv run python eval/run_llm_eval.py                       # OLLAMA_MODEL from settings
     OLLAMA_MODEL=qwen3:8b uv run python eval/run_llm_eval.py --top 3
+    LLM_PROVIDER=groq GROQ_API_KEY=... uv run python eval/run_llm_eval.py
 
 Metrics
   Exact        recommendation matches the grade (Strong Yes=3, Yes=2, Maybe=1, No=0)
@@ -56,7 +57,8 @@ def main() -> None:
     summarizer = CandidateSummarizer.from_settings(settings)
     if not summarizer.llm_available():
         sys.exit(
-            f"Ollama model '{settings.ollama_model}' is not available at {settings.ollama_base_url}"
+            f"{settings.llm_provider} model '{settings.resolved_llm_model}' is not available "
+            f"at {settings.resolved_llm_base_url}"
         )
 
     # Record the raw replies to measure how many reported skills were ungrounded.
@@ -125,7 +127,7 @@ def main() -> None:
     times = sorted(r["seconds"] for r in rows)
     reported = sum(r["reported_skills"] for r in llm_rows)
     summary = {
-        "model": settings.ollama_model,
+        "model": f"{settings.llm_provider}/{settings.resolved_llm_model}",
         "assessments": len(rows),
         "exact": sum(d == 0 for d in diffs) / max(len(diffs), 1),
         "within_1": sum(d <= 1 for d in diffs) / max(len(diffs), 1),

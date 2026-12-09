@@ -1,15 +1,14 @@
 import { motion } from 'framer-motion'
 import type { PipelineStage, RankProgress } from '../../types'
 
-// Rough share of total time each stage takes, so the bar moves steadily.
+// Rough share of the time before results open. Assessments are written
+// afterwards, on the results page.
 const STAGES: { key: PipelineStage; label: string; start: number; span: number }[] = [
-  { key: 'extracting', label: 'Reading resumes', start: 0, span: 5 },
-  { key: 'ranking', label: 'Scoring against the role', start: 5, span: 5 },
-  { key: 'enriching', label: 'Checking GitHub & portfolio links', start: 10, span: 10 },
-  { key: 'assessing', label: 'Writing assessments', start: 20, span: 80 },
+  { key: 'extracting', label: 'Reading resumes', start: 0, span: 60 },
+  { key: 'ranking', label: 'Scoring against the role', start: 60, span: 40 },
 ]
 
-/** Pipeline progress as a checklist of stages, with an overall bar. */
+/** Progress up to the ranking, as a checklist of stages with an overall bar. */
 export function RankProgressBar({ progress }: { progress: RankProgress | null }) {
   const activeIndex = progress ? STAGES.findIndex(s => s.key === progress.stage) : -1
   const active = STAGES[activeIndex]

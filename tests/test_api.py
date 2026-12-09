@@ -1,6 +1,7 @@
 """
 API tests for /rank, /rank/stream, /extract and /health with the ML model
-mocked and Ollama unavailable (template summaries, dictionary skills).
+mocked and the LLM unavailable (template summaries, dictionary skills),
+except where a test supplies a fake LLM.
 """
 
 import json
@@ -15,6 +16,8 @@ from candidate_recommender.api.main import app
 from candidate_recommender.core.embeddings import EmbeddingEngine
 from candidate_recommender.core.summarizer import CandidateSummarizer
 
+from .conftest import FakeLLM
+
 JOB = (
     "Senior Python developer. Requirements: 5+ years of Python, Docker, "
     "Kubernetes and REST APIs experience."
@@ -25,8 +28,7 @@ def _resume(name: str, body: str) -> bytes:
     return f"{name}\n{body}\n".encode() * 3  # comfortably above the 50-char minimum
 
 
-@pytest.fixture
-def client(offline_llm):
+def _engine() -> EmbeddingEngine:
     model = Mock()
     model.to.return_value = model
     model.max_seq_length = 512
@@ -41,12 +43,19 @@ def client(offline_llm):
     model.encode.side_effect = encode
 
     with patch("candidate_recommender.core.embeddings.SentenceTransformer", return_value=model):
-        engine = EmbeddingEngine("test-model")
-    summarizer = CandidateSummarizer(client=offline_llm)
+        return EmbeddingEngine("test-model")
 
+
+def _client_with(summarizer: CandidateSummarizer):
+    engine = _engine()
     app.dependency_overrides[get_embedding_engine] = lambda: engine
     app.dependency_overrides[get_summarizer] = lambda: summarizer
-    yield TestClient(app)
+    return TestClient(app)
+
+
+@pytest.fixture
+def client(offline_llm):
+    yield _client_with(CandidateSummarizer(client=offline_llm))
     app.dependency_overrides.clear()
 
 
@@ -54,6 +63,8 @@ def test_health(client):
     body = client.get("/api/health").json()
     assert body["status"] == "ok"
     assert body["summary_mode"] == "template"
+    assert body["llm_available"] is False
+    assert body["llm_provider"] == "ollama" and body["llm_model"] == "fake-model"
 
 
 def test_rank_reports_all_processed_files_not_just_top_k(client):
@@ -150,30 +161,69 @@ def _sse_events(text: str) -> list[tuple[str, dict]]:
     return events
 
 
-def test_rank_stream_reports_progress_then_result(client):
-    files = [
+def _stream_files(n: int = 3):
+    return [
         (
             "files",
             (f"c{i}.txt", _resume(f"Person {i}", "Python and Docker, 6 years."), "text/plain"),
         )
-        for i in range(3)
+        for i in range(n)
     ]
-    resp = client.post("/api/rank/stream", data={"job_description": JOB}, files=files)
+
+
+def test_rank_stream_sends_ranking_first_then_assessments_then_result(client):
+    resp = client.post("/api/rank/stream", data={"job_description": JOB}, files=_stream_files())
 
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/event-stream")
     events = _sse_events(resp.text)
     names = [name for name, _ in events]
-    assert names[-1] == "result" and set(names[:-1]) == {"progress"}
+    assert names[-1] == "result"
+    assert names.count("ranked") == 1 and names.count("assessment") == 3
+    first_assessment = names.index("assessment")
+    assert names.index("ranked") < first_assessment
 
     stages = [data["stage"] for name, data in events if name == "progress"]
     assert stages.index("extracting") < stages.index("ranking") < stages.index("assessing")
     last_assess = [d for n, d in events if n == "progress" and d["stage"] == "assessing"][-1]
     assert last_assess["done"] == last_assess["total"] == 3
 
+    ranked = next(d for n, d in events if n == "ranked")
+    assert [c["rank"] for c in ranked["candidates"]] == [1, 2, 3]
+    assert all(c["summary_source"] == "pending" for c in ranked["candidates"])
+
+    updates = [d for n, d in events if n == "assessment"]
+    assert sorted(u["rank"] for u in updates) == [1, 2, 3]
+    assert all(u["summary_source"] == "template" and u["fit_summary"] for u in updates)
+
     result = events[-1][1]
     assert result["total_processed"] == 3
     assert all(c["summary_source"] == "template" for c in result["candidates"])
+    # The final result agrees with the streamed updates
+    by_rank = {u["rank"]: u["fit_summary"] for u in updates}
+    assert all(c["fit_summary"] == by_rank[c["rank"]] for c in result["candidates"])
+
+
+def test_rank_stream_with_llm_labels_the_model_and_runs_in_parallel():
+    reply = {
+        "summary": "The candidate built Python services with Docker.",
+        "strengths": ["Python", "Docker"],
+        "gaps": [],
+        "matching_skills": ["Python"],
+        "recommendation": "Yes",
+    }
+    fake = FakeLLM(replies=[reply] * 3)
+    fake.provider = "groq"
+    summarizer = CandidateSummarizer(client=fake, concurrency=3)
+    with patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""):
+        client = _client_with(summarizer)
+        resp = client.post("/api/rank/stream", data={"job_description": JOB}, files=_stream_files())
+    app.dependency_overrides.clear()
+
+    updates = [d for n, d in _sse_events(resp.text) if n == "assessment"]
+    assert len(fake.calls) == 3
+    assert all(u["summary_source"] == "llm" and u["recommendation"] == "Yes" for u in updates)
+    assert all(u["summary_model"] == "groq/fake-model" for u in updates)
 
 
 def test_rank_stream_reports_pipeline_errors_as_error_event(client):
@@ -188,3 +238,34 @@ def test_rank_stream_validates_before_streaming(client):
     files = [("files", ("resume.exe", b"binary", "application/octet-stream"))]
     resp = client.post("/api/rank/stream", data={"job_description": JOB}, files=files)
     assert resp.status_code == 415
+
+
+def test_stopping_the_pipeline_skips_assessments_not_yet_started():
+    import threading
+
+    from candidate_recommender.api.services.pipeline import _run_ranking_sync
+
+    reply = {
+        "summary": "s",
+        "strengths": [],
+        "gaps": [],
+        "matching_skills": [],
+        "recommendation": "No",
+    }
+    fake = FakeLLM(replies=[reply] * 5)
+    summarizer = CandidateSummarizer(client=fake, concurrency=1)
+    stop = threading.Event()
+    payloads = [
+        (f"c{i}.txt", _resume(f"Person {i}", "Python and Docker, 6 years.")) for i in range(5)
+    ]
+    with patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""):
+        _run_ranking_sync(
+            JOB,
+            payloads,
+            _engine(),
+            summarizer,
+            top_k=5,
+            on_assessed=lambda _: stop.set(),
+            stop=stop,
+        )
+    assert 1 <= len(fake.calls) < 5

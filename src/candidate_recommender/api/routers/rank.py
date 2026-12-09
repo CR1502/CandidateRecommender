@@ -101,8 +101,11 @@ async def rank_candidates_stream(
     """
     Same as /rank, streamed as Server-Sent Events:
 
-    - `progress`: {"stage": "extracting" | "ranking" | "enriching" | "assessing", "done", "total"}
-    - `result`: the RankResponse JSON (last event on success)
+    - `progress`: {"stage": "extracting" | "ranking" | "assessing", "done", "total"}
+    - `ranked`: a RankResponse as soon as scoring is done, before any assessment
+      (every candidate's summary_source is "pending")
+    - `assessment`: an AssessmentUpdate for one candidate, matched by `rank`
+    - `result`: the complete RankResponse (last event on success)
     - `error`: {"detail": "..."} (last event on failure)
 
     Request validation errors are returned as normal HTTP errors before the stream starts.
@@ -115,10 +118,11 @@ async def rank_candidates_stream(
             async for event in stream_ranking_pipeline(
                 job_description, files, embedding_engine, summarizer, top_k
             ):
-                if event["event"] == "result":
-                    yield _sse("result", event["data"].model_dump(mode="json"))
+                name = event["event"]
+                if name == "progress":
+                    yield _sse(name, {k: v for k, v in event.items() if k != "event"})
                 else:
-                    yield _sse("progress", {k: v for k, v in event.items() if k != "event"})
+                    yield _sse(name, event["data"].model_dump(mode="json"))
         except ValueError as e:
             yield _sse("error", {"detail": str(e)})
         except Exception as e:

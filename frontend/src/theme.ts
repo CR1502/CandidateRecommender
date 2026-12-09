@@ -25,3 +25,26 @@ export const RECOMMENDATION_COLOR: Record<Recommendation, string> = {
 export function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
+
+const PROVIDER_LABEL: Record<string, string> = {
+  ollama: 'Local AI',
+  groq: 'Groq',
+  cerebras: 'Cerebras',
+  openai: 'OpenAI',
+}
+
+/** "groq/openai/gpt-oss-20b" → { provider: 'Groq', model: 'openai/gpt-oss-20b', hosted: true } */
+export function describeModel(summaryModel: string | null | undefined) {
+  if (!summaryModel) return null
+  const slash = summaryModel.indexOf('/')
+  const provider = slash === -1 ? summaryModel : summaryModel.slice(0, slash)
+  return {
+    provider: PROVIDER_LABEL[provider] ?? provider,
+    model: slash === -1 ? '' : summaryModel.slice(slash + 1),
+    hosted: provider !== 'ollama',
+  }
+}
+
+export function providerLabel(provider: string): string {
+  return PROVIDER_LABEL[provider] ?? provider
+}

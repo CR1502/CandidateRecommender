@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { checkHealth } from '../../api/client'
+import { providerLabel } from '../../theme'
 
 const TODAY = new Date().toLocaleDateString(undefined, {
   weekday: 'long',
@@ -44,20 +45,30 @@ function ServiceStatus() {
     dot = 'var(--cat-not)'
     text = 'API offline'
     title = 'Start the backend with `make api`.'
-  } else if (health.data?.ollama_available) {
+  } else if (health.data?.llm_available) {
+    const { llm_provider: provider, llm_model: model } = health.data
     dot = 'var(--cat-perfect)'
-    text = `AI on · ${health.data.ollama_model}`
-    title = 'Each candidate gets a written assessment from the local model.'
+    if (provider === 'ollama') {
+      text = `AI on · ${model}`
+      title = 'Each candidate gets a written assessment from the local model.'
+    } else {
+      text = `AI on · ${providerLabel(provider)}`
+      title = `Assessments by ${model} on ${providerLabel(provider)}. Resume text, with personal details removed, is sent to ${providerLabel(provider)}.`
+    }
   } else if (health.data) {
+    const { llm_provider: provider, llm_model: model } = health.data
     dot = 'var(--cat-good)'
     text = 'Template summaries'
-    title = `Ollama or ${health.data.ollama_model} isn't available, so summaries come from a template.`
+    title =
+      provider === 'ollama'
+        ? `Ollama or ${model} isn't available, so summaries come from a template.`
+        : `${providerLabel(provider)} isn't reachable (check the API key), so summaries come from a template.`
   }
 
   return (
     <span className="label flex items-center gap-2 text-ink-2 whitespace-nowrap" title={title} role="status">
       <span className="relative flex h-2 w-2">
-        {health.data?.ollama_available && (
+        {health.data?.llm_available && (
           <span className="absolute inline-flex h-full w-full rounded-full opacity-60 animate-ping" style={{ background: dot }} />
         )}
         <span className="relative inline-flex h-2 w-2 rounded-full" style={{ background: dot }} />

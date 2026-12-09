@@ -1,24 +1,28 @@
 """
-Main processing pipeline: files → text → embeddings → rank → enrich → assessments.
+Main processing pipeline: files → text → embeddings → rank → (enrich → assess)
+per candidate.
 
-`run_ranking_pipeline` returns the result; `stream_ranking_pipeline` yields
-progress events while it works (used by POST /api/rank/stream), since LLM
-assessments can take several seconds per candidate.
+`run_ranking_pipeline` returns the finished result. `stream_ranking_pipeline`
+(used by POST /api/rank/stream) yields the ranked list as soon as scoring is
+done, then each candidate's assessment as it finishes, so the UI can show
+results in about a second while the LLM writes notes.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
 from fastapi import UploadFile
 from loguru import logger
 
 from candidate_recommender.api.schemas.responses import (
+    AssessmentUpdate,
     CandidateResult,
     ContactInfo,
     ExtractResponse,
@@ -36,11 +40,15 @@ _file_processor = FileProcessor(max_file_size_mb=_settings.max_file_size_mb)
 _text_cleaner = TextCleaner()
 
 # progress(stage, done, total). Stages, in order: extracting, ranking,
-# enriching, assessing.
+# assessing (which includes following each candidate's GitHub/portfolio links).
 Progress = Callable[[str, int, int], None]
 
 
 def _no_progress(stage: str, done: int, total: int) -> None:
+    pass
+
+
+def _ignore(_: Any) -> None:
     pass
 
 
@@ -51,7 +59,11 @@ def _run_ranking_sync(
     summarizer: CandidateSummarizer,
     top_k: int,
     progress: Progress = _no_progress,
+    on_ranked: Callable[[RankResponse], None] = _ignore,
+    on_assessed: Callable[[AssessmentUpdate], None] = _ignore,
+    stop: threading.Event | None = None,
 ) -> RankResponse:
+    """`stop`, once set (the client went away), cancels assessments not yet started."""
     start = time.time()
 
     # --- 1. Extract text ---
@@ -102,39 +114,73 @@ def _run_ranking_sync(
             s for s in _text_cleaner.extract_key_skills(raw) if s.lower() in jd_skills
         ]
 
-    # --- 4. URL enrichment: follow GitHub + portfolio links, candidates in parallel ---
-    # Stored on the candidate itself: names (and filenames) can collide.
-    def enrich(candidate: dict[str, Any]) -> None:
-        raw = candidate.get("raw_text", candidate["text"])
-        try:
-            ctx = enrich_candidate(raw, candidate.get("contact", {}))
-        except Exception as e:
-            logger.warning(f"Enrichment failed for {candidate['filename']}: {e}")
-            ctx = ""
-        if ctx:
-            candidate["enriched_context"] = ctx
-            logger.info(
-                f"Enriched {candidate['candidate_name']} ({len(ctx)} chars from online profiles)"
-            )
+    def response(candidates: list[dict]) -> RankResponse:
+        return RankResponse(
+            total_processed=len(resumes),
+            total_duration_ms=int((time.time() - start) * 1000),
+            job_description=job_description,
+            candidates=[_to_candidate_result(c) for c in candidates],
+        )
 
-    progress("enriching", 0, len(ranked))
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for i, _ in enumerate(pool.map(enrich, ranked), start=1):
-            progress("enriching", i, len(ranked))
+    # The ranking is final here; assessments only add notes. Send it now.
+    for candidate in ranked:
+        candidate.setdefault("summary_source", "pending")
+    on_ranked(response(ranked))
 
-    # --- 5. Assessments (LLM or template), with enriched context ---
-    progress("assessing", 0, len(ranked))
-    ranked = summarizer.batch_assess(
-        ranked, clean_jd, progress=lambda done, total: progress("assessing", done, total)
-    )
+    # --- 4. Per candidate: follow GitHub/portfolio links, then assess ---
+    # Pipelined: a candidate's assessment starts as soon as its own links are
+    # fetched, not after everyone's. Enrichment only feeds the LLM, so it's
+    # skipped when summaries come from the template.
+    use_llm = summarizer.llm_available()
+    total = len(ranked)
+    progress("assessing", 0, total)
+    with (
+        ThreadPoolExecutor(max_workers=4) as enrich_pool,
+        ThreadPoolExecutor(max_workers=summarizer.workers(use_llm)) as assess_pool,
+    ):
+        pending: dict[Future, tuple[str, dict]] = {}
+        for candidate in ranked:  # best first, so the top candidates finish first
+            if use_llm:
+                pending[enrich_pool.submit(_enrich, candidate)] = ("enrich", candidate)
+            else:
+                future = assess_pool.submit(summarizer.assess_candidate, candidate, clean_jd, False)
+                pending[future] = ("assess", candidate)
+        done_count = 0
+        while pending:
+            if stop is not None and stop.is_set():
+                # Don't spend LLM calls (or rate-limit budget) on a closed stream
+                skipped = sum(future.cancel() for future in pending)  # in-flight calls finish
+                logger.info(f"Client disconnected; skipped {skipped} assessment(s) not yet started")
+                break
+            finished, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            for future in finished:
+                kind, candidate = pending.pop(future)
+                if kind == "enrich":
+                    job = assess_pool.submit(summarizer.assess_candidate, candidate, clean_jd, True)
+                    pending[job] = ("assess", candidate)
+                    continue
+                summarizer.apply(candidate, future.result())
+                done_count += 1
+                on_assessed(_to_assessment_update(candidate))
+                progress("assessing", done_count, total)
 
-    duration_ms = int((time.time() - start) * 1000)
-    return RankResponse(
-        total_processed=len(resumes),
-        total_duration_ms=duration_ms,
-        job_description=job_description,
-        candidates=[_to_candidate_result(c) for c in ranked],
-    )
+    return response(ranked)
+
+
+def _enrich(candidate: dict[str, Any]) -> None:
+    """Add context from the candidate's GitHub and portfolio links (best effort)."""
+    raw = candidate.get("raw_text", candidate["text"])
+    try:
+        ctx = enrich_candidate(raw, candidate.get("contact", {}))
+    except Exception as e:
+        logger.warning(f"Enrichment failed for {candidate['filename']}: {e}")
+        return
+    if ctx:
+        # Stored on the candidate itself: names (and filenames) can collide.
+        candidate["enriched_context"] = ctx
+        logger.info(
+            f"Enriched {candidate['candidate_name']} ({len(ctx)} chars from online profiles)"
+        )
 
 
 async def _read_uploads(files: list[UploadFile]) -> list[tuple[str, bytes]]:
@@ -162,19 +208,27 @@ async def stream_ranking_pipeline(
     top_k: int = 10,
 ) -> AsyncIterator[dict[str, Any]]:
     """
-    Run the pipeline in a worker thread, yielding
-    {"event": "progress", "stage", "done", "total"} as it goes, then a final
-    {"event": "result", "data": RankResponse} — or raising what the
-    pipeline raised.
+    Run the pipeline in a worker thread, yielding as it goes:
+
+    - {"event": "progress", "stage", "done", "total"}
+    - {"event": "ranked", "data": RankResponse} once scoring is done; every
+      candidate's summary_source is "pending"
+    - {"event": "assessment", "data": AssessmentUpdate} per candidate
+    - {"event": "result", "data": RankResponse} last, with everything
+
+    or raising what the pipeline raised.
     """
     file_payloads = await _read_uploads(files)
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
-    def progress(stage: str, done: int, total: int) -> None:
-        event = {"event": "progress", "stage": stage, "done": done, "total": total}
+    def emit(event: dict[str, Any]) -> None:
         loop.call_soon_threadsafe(events.put_nowait, event)
 
+    def progress(stage: str, done: int, total: int) -> None:
+        emit({"event": "progress", "stage": stage, "done": done, "total": total})
+
+    stop = threading.Event()
     task = asyncio.create_task(
         asyncio.to_thread(
             _run_ranking_sync,
@@ -184,18 +238,25 @@ async def stream_ranking_pipeline(
             summarizer,
             top_k,
             progress,
+            lambda ranked: emit({"event": "ranked", "data": ranked}),
+            lambda update: emit({"event": "assessment", "data": update}),
+            stop,
         )
     )
-    while not task.done():
-        getter = asyncio.create_task(events.get())
-        finished, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
-        if getter in finished:
-            yield getter.result()
-        else:
-            getter.cancel()
-    while not events.empty():
-        yield events.get_nowait()
-    yield {"event": "result", "data": task.result()}  # re-raises pipeline errors
+    try:
+        while not task.done():
+            getter = asyncio.create_task(events.get())
+            finished, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
+            if getter in finished:
+                yield getter.result()
+            else:
+                getter.cancel()
+        while not events.empty():
+            yield events.get_nowait()
+        yield {"event": "result", "data": task.result()}  # re-raises pipeline errors
+    finally:
+        # Runs when the client disconnects mid-stream (generator closed/cancelled)
+        stop.set()
 
 
 def _run_extract_sync(
@@ -245,5 +306,19 @@ def _to_candidate_result(c: dict) -> CandidateResult:
         gaps=c.get("gaps", []),
         recommendation=c.get("recommendation"),
         summary_source=c.get("summary_source", "template"),
+        summary_model=c.get("summary_model"),
         contact=contact,
+    )
+
+
+def _to_assessment_update(c: dict) -> AssessmentUpdate:
+    return AssessmentUpdate(
+        rank=c["rank"],
+        fit_summary=c.get("fit_summary", ""),
+        strengths=c.get("strengths", []),
+        gaps=c.get("gaps", []),
+        recommendation=c.get("recommendation"),
+        summary_source=c.get("summary_source", "template"),
+        summary_model=c.get("summary_model"),
+        matching_skills=c.get("matching_skills", []),
     )

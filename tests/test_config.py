@@ -39,3 +39,41 @@ def test_categories_are_ordered_best_first_and_cover_zero():
     thresholds = [c.min_pct for c in CANDIDATE_CATEGORIES]
     assert thresholds == sorted(thresholds, reverse=True)
     assert thresholds[-1] == 0
+
+
+def test_hosted_provider_defaults(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-test")
+    s = Settings(_env_file=None)
+    assert s.resolved_llm_model == "openai/gpt-oss-20b"
+    assert s.resolved_llm_api_key == "gsk-test"
+    assert s.resolved_llm_reasoning_effort == "low"
+    assert s.resolved_llm_concurrency > 1
+    assert "gsk-test" not in repr(s)  # keys are SecretStr
+
+
+def test_custom_model_does_not_inherit_default_reasoning_effort(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    monkeypatch.setenv("LLM_MODEL", "some/other-model")
+    assert Settings(_env_file=None).resolved_llm_reasoning_effort is None
+
+
+def test_ollama_uses_one_worker_and_ollama_model(monkeypatch):
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.setenv("OLLAMA_MODEL", "qwen3:8b")
+    s = Settings(_env_file=None)
+    assert s.resolved_llm_model == "qwen3:8b" and s.resolved_llm_concurrency == 1
+
+
+def test_openai_provider_needs_a_model(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    with pytest.raises(ValueError, match="LLM_MODEL"):
+        Settings(_env_file=None)
+
+
+def test_empty_env_vars_count_as_unset(monkeypatch):
+    # docker-compose passes "" for variables that aren't set on the host
+    monkeypatch.setenv("LLM_REQUESTS_PER_MINUTE", "")
+    monkeypatch.setenv("GROQ_API_KEY", "")
+    s = Settings(_env_file=None)
+    assert s.llm_requests_per_minute is None and s.groq_api_key is None

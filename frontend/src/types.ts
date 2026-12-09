@@ -13,7 +13,13 @@ export type HealthResponse = Schemas['HealthResponse']
 export type Recommendation = NonNullable<Candidate['recommendation']>
 
 // Server-Sent Events from POST /api/rank/stream (not described by OpenAPI).
-export type PipelineStage = 'extracting' | 'ranking' | 'enriching' | 'assessing'
+export type PipelineStage = 'extracting' | 'ranking' | 'assessing'
+
+/** `assessment` event: one candidate's finished notes, matched by rank. */
+export type AssessmentUpdate = Pick<
+  Candidate,
+  'rank' | 'fit_summary' | 'strengths' | 'gaps' | 'recommendation' | 'summary_source' | 'summary_model' | 'matching_skills'
+>
 
 export interface RankProgress {
   stage: PipelineStage

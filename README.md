@@ -17,7 +17,7 @@ I built this system with three principles in mind:
 
 1. **Semantic understanding > keyword matching.** Traditional ATS systems rely on exact keyword matches, so a candidate who writes "built REST APIs" can be rejected for a job asking for "RESTful services". This system uses transformer embeddings to compare meaning, and combines that with explicit skill and experience checks so the score stays explainable.
 
-2. **Local by default.** The embedding model and the LLM (via [Ollama](https://ollama.com)) run on your machine; resume text is not sent to a hosted AI service. The one exception is profile enrichment, which fetches the public GitHub profile and portfolio pages linked from a resume (see [Limitations](#limitations)).
+2. **Local by default.** The embedding model and the LLM (via [Ollama](https://ollama.com)) run on your machine; resume text is not sent to a hosted AI service. When deployed, you can switch assessments to a hosted API (Groq or Cerebras) for speed; resumes are redacted first (see [Hosted LLM](#hosted-llm)). Profile enrichment also fetches the public GitHub profile and portfolio pages linked from a resume (see [Limitations](#limitations)).
 
 3. **Actionable output.** Beyond a score, each candidate gets matching skills, extracted contact details, and a written assessment with a hiring recommendation.
 
@@ -30,7 +30,7 @@ Job description ────────┘                                     
                                               contact details, matching skills ◄─┤
                                          GitHub / portfolio enrichment (public) ◄─┤
                         assessment: summary, strengths, gaps,  ◄──┘
-                        recommendation (local LLM, or template)
+                        recommendation (local or hosted LLM, or template)
 ```
 
 **Composite score**, per candidate:
@@ -53,13 +53,15 @@ If a job lists no recognisable skills or states no years of experience, that com
 
 These choices were measured against a labelled evaluation set. See [eval/README.md](eval/README.md) for the results, including the models and rerankers that were tried and not adopted.
 
-**Assessments** come from a local LLM through [Ollama](https://ollama.com), default `gemma4:12b`, when it's running. Each candidate gets one structured call that returns a 2–3 sentence summary, up to three strengths and three gaps to probe, and a recommendation (Strong Yes / Yes / Maybe / No). Before the resume reaches the model:
+**Assessments** come from an LLM: locally through [Ollama](https://ollama.com) (default `gemma4:12b`), or a hosted API when `LLM_PROVIDER` is set (see [Hosted LLM](#hosted-llm)). Each candidate gets one structured call that returns a 2–3 sentence summary, up to three strengths and three gaps to probe, and a recommendation (Strong Yes / Yes / Maybe / No). Before the resume reaches the model:
 
 - The candidate's name, email, phone, links, and location are **redacted**, to reduce bias and keep personal data out of prompts.
 - All supplied text is wrapped in tags the model is told to treat as data, so a resume saying "ignore your instructions" can't redirect it.
 - Skills the model reports are kept only if they actually appear in the resume.
 
-Without Ollama, a deterministic template summary is used instead. Ollama availability is re-checked every 30 seconds, so starting it later needs no restart. Assessments take roughly 10–30 seconds per candidate on a laptop, so the UI shows live progress (`POST /api/rank/stream`).
+Without an LLM, a deterministic template summary is used instead. Availability is re-checked periodically, so starting Ollama later needs no restart.
+
+**Results appear before the assessments.** Scoring takes about a second, so the results page opens as soon as the ranking is ready. Each card's notes and verdict stamp fill in as the LLM finishes it (`POST /api/rank/stream` sends the ranking first, then one event per assessment). A local 12B model takes roughly 10–30 seconds per candidate on a laptop; a hosted API takes 1–3 seconds and runs several at once.
 
 ## Quick Start
 
@@ -106,11 +108,18 @@ All settings are environment variables (or a `.env` file; copy [`.env.example`](
 | Variable | Default | Purpose |
 |---|---|---|
 | `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Sentence-transformers model; `BAAI/bge-base-en-v1.5` is more accurate but larger |
+| `LLM_PROVIDER` | `ollama` | `ollama` (local), or a hosted API: `groq`, `cerebras`, `openai`. See [Hosted LLM](#hosted-llm) |
+| `GROQ_API_KEY` / `CEREBRAS_API_KEY` / `OPENAI_API_KEY` | – | API key for the chosen hosted provider (or `LLM_API_KEY`) |
+| `LLM_MODEL` | provider default | Hosted model: Groq `openai/gpt-oss-20b`, Cerebras `gpt-oss-120b`; required for `openai`. For Ollama, `OLLAMA_MODEL` also works |
+| `LLM_BASE_URL` | provider default | Any other OpenAI-compatible endpoint (with `LLM_PROVIDER=openai`) |
+| `LLM_REQUESTS_PER_MINUTE` / `LLM_TOKENS_PER_MINUTE` | – | Client-side rate limit for hosted APIs, so free tiers queue instead of failing. Groq free: `30` / `8000`; Cerebras trial: `5` / `30000` |
+| `LLM_REASONING_EFFORT` | `low` for the gpt-oss defaults | For reasoning models: `low`, `medium`, `high` (gpt-oss), `none` (Qwen on Cerebras) |
+| `LLM_TIMEOUT` | `60` | Seconds per hosted request |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server |
 | `OLLAMA_MODEL` | `gemma4:12b` | Any Ollama model, e.g. `qwen3:8b`, or a GGUF straight from Hugging Face: `hf.co/<org>/<repo>:<quant>` |
 | `OLLAMA_TIMEOUT` | `180` | Seconds per Ollama request |
 | `LLM_NUM_CTX` | `6144` | LLM context window in tokens (Ollama's default of 4096 can cut off long resumes) |
-| `LLM_CONCURRENCY` | `1` | Candidates assessed at once. On one GPU, 2 was only ~16% faster and doubles context memory |
+| `LLM_CONCURRENCY` | `1` (Ollama), `6` (hosted) | Candidates assessed at once. On one GPU, 2 was only ~16% faster and doubles context memory |
 | `REDACT_PII` | `true` | Hide names, contact details, links, and location from the LLM |
 | `SCORING_WEIGHTS` | `{"semantic": 0.6, "skill_coverage": 0.3, "experience": 0.1}` | JSON; must sum to 1.0 |
 | `SEMANTIC_FLOOR` / `SEMANTIC_CEILING` | `0.45` / `0.85` | Cosine range rescaled onto 0–1; re-tune with `eval/` if you change models |
@@ -120,6 +129,38 @@ All settings are environment variables (or a `.env` file; copy [`.env.example`](
 | `MAX_FILES_PER_UPLOAD` | `20` | Files per ranking request |
 | `TOP_CANDIDATES_COUNT` | `10` | Default number of results |
 | `LOG_LEVEL` | `INFO` | Log verbosity |
+
+## Hosted LLM
+
+A hosted server can't reach the Ollama on your laptop, so for a deployment point assessments at a hosted API instead. Groq and Cerebras serve open models on custom chips and reply in 1–3 seconds; the app sends several requests at once.
+
+```bash
+LLM_PROVIDER=groq
+GROQ_API_KEY=gsk_...                 # console.groq.com → API Keys
+# On the free tier, also set its limits so requests queue instead of failing:
+LLM_REQUESTS_PER_MINUTE=30
+LLM_TOKENS_PER_MINUTE=8000
+```
+
+Both use the OpenAI chat-completions format with strict JSON-schema output, so the same safeguards apply: redaction, data tags, grounded skills, and the template fallback if a call fails. Keep using Ollama locally by leaving `LLM_PROVIDER` unset.
+
+**Limits and prices** (from the providers' docs, September 2026; they change often, so check before relying on them). One assessment is about 3,500 input and 300 output tokens, plus a few hundred reasoning tokens on gpt-oss.
+
+| | Groq `openai/gpt-oss-20b` (default) | Cerebras `gpt-oss-120b` (default) |
+|---|---|---|
+| Free tier | Yes | No; $5 trial credit (card required), expires after 30 days |
+| Free limits | 30 requests/min, 1K/day, **8K tokens/min**, 200K tokens/day | 5 requests/min, 30K tokens/min, 1M tokens/day |
+| What free allows | ~2 resumes a minute, ~50 a day | ~5 resumes a minute, ~260 a day |
+| Paid price (per 1M tokens) | $0.075 in / $0.30 out | $0.35 in / $0.75 out |
+| Cost of 10 resumes | ~$0.004 | ~$0.015 |
+| Paid limits | 1K requests/min, 250K tokens/min | 1K requests/min, 1M tokens/min |
+| Published speed | ~1,000 tokens/s | ~3,000 tokens/s |
+
+**The free tiers are too small for the 2–3 seconds per resume target**: Groq's 8K tokens a minute fits about two assessments, so ten resumes take about five minutes. A paid plan (billed as you go, a few tenths of a cent per ten resumes) removes that limit. With the limits set, the app waits for capacity rather than failing, and results still appear immediately; only the notes arrive slowly.
+
+**Privacy.** Resume text, with names, contact details, links, and location removed, is sent to the provider. Groq doesn't retain data by default (up to 30 days for abuse checks unless you turn on Zero Data Retention); Cerebras says it doesn't retain inputs and outputs. See [Groq: your data](https://console.groq.com/docs/your-data) and the [Cerebras privacy policy](https://www.cerebras.ai/privacy-policy).
+
+Sources: [Groq rate limits](https://console.groq.com/docs/rate-limits), [Groq models and prices](https://console.groq.com/docs/models), [Cerebras rate limits](https://inference-docs.cerebras.ai/support/rate-limits), [Cerebras pricing](https://www.cerebras.ai/pricing).
 
 ## Project Structure
 
@@ -139,7 +180,7 @@ CandidateRecommender/
 │       ├── text_cleaner.py    # Cleaning, skill registry, contact extraction
 │       ├── file_processor.py  # PDF / DOCX / TXT extraction
 │       ├── summarizer.py      # LLM assessments (+ template fallback)
-│       ├── llm.py             # Ollama client: structured JSON, availability, cache
+│       ├── llm.py             # LLM clients (Ollama, hosted OpenAI-compatible): structured JSON, rate limits, cache
 │       ├── redact.py          # Removes personal details before text reaches the LLM
 │       └── enricher.py        # GitHub + portfolio enrichment (SSRF-guarded)
 ├── frontend/                  # React + Vite + TypeScript UI

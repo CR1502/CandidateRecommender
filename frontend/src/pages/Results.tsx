@@ -1,8 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
 import { motion, type Variants } from 'framer-motion'
 import { ArrowLeft, Download, Search } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore'
+import { describeModel } from '../theme'
 import { CandidateCard } from '../components/results/CandidateCard'
 import { CategoryStrip } from '../components/results/CategoryStrip'
 
@@ -50,7 +51,14 @@ export default function Results() {
     showNotRecommended, setShowNotRecommended,
     categoryFilter, setCategoryFilter,
     searchQuery, setSearchQuery,
+    run, cancelRanking,
   } = useAppStore()
+  const assessing = run.status === 'assessing'
+  // Cards already assessed when the page opened stamp in rank order; ones
+  // that arrive later stamp the moment they land.
+  const [assessedOnOpen] = useState(
+    () => new Set(candidates.filter(c => c.summary_source !== 'pending').map(c => c.rank)),
+  )
 
   const filtered = useMemo(() => {
     let list = candidates
@@ -84,7 +92,10 @@ export default function Results() {
   }
 
   const standouts = candidates.filter(c => STANDOUT.has(c.category)).length
-  const aiWritten = candidates.some(c => c.summary_source === 'llm')
+  const pendingCount = candidates.filter(c => c.summary_source === 'pending').length
+  const assessedCount = candidates.length - pendingCount
+  const llmModel = describeModel(candidates.find(c => c.summary_source === 'llm')?.summary_model)
+  const notesBy = assessing ? 'Writing…' : llmModel ? llmModel.provider : pendingCount ? '—' : 'Template'
   const hiddenCount = categoryFilter || showNotRecommended
     ? 0
     : candidates.filter(c => c.category === 'Not Recommended').length
@@ -117,10 +128,35 @@ export default function Results() {
 
         <motion.dl variants={rise} className="grid grid-cols-3 gap-6 md:grid-cols-1 md:gap-2 md:text-right">
           <Meta label="Shown" value={`Top ${candidates.length}`} />
-          <Meta label="Time" value={`${(totalDurationMs / 1000).toFixed(1)}s`} />
-          <Meta label="Notes by" value={aiWritten ? 'Local AI' : 'Template'} />
+          <Meta label="Time" value={assessing ? 'Running' : `${(totalDurationMs / 1000).toFixed(1)}s`} />
+          <Meta label="Notes by" value={notesBy} />
         </motion.dl>
       </section>
+
+      {/* Live assessment progress: the ranking is final, notes are still arriving */}
+      {assessing && (
+        <div role="status" aria-live="polite" className="flex items-center gap-4 border-b border-rule py-3">
+          <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent" aria-hidden />
+          <span className="text-sm">
+            Writing assessments <span className="font-mono text-xs text-ink-2">{assessedCount} / {candidates.length}</span>
+          </span>
+          <span className="h-[3px] flex-1 bg-paper-sunk">
+            <motion.span
+              className="block h-full bg-accent"
+              animate={{ width: `${(assessedCount / Math.max(candidates.length, 1)) * 100}%` }}
+              transition={{ duration: 0.4, ease: 'easeOut' }}
+            />
+          </span>
+          <button onClick={cancelRanking} className="label hover:text-accent transition-colors">
+            Stop
+          </button>
+        </div>
+      )}
+      {run.status === 'error' && pendingCount > 0 && (
+        <p role="alert" className="border-b border-rule py-3 text-sm text-accent">
+          Assessments stopped: {run.error}
+        </p>
+      )}
 
       {/* Distribution, filters, export */}
       <motion.section variants={rise} className="border-b border-rule py-6">
@@ -169,7 +205,11 @@ export default function Results() {
               animate={{ opacity: 1, y: 0, rotate: 0 }}
               transition={{ delay: 0.25 + i * 0.07, duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
             >
-              <CandidateCard candidate={c} stampDelay={0.55 + i * 0.07} />
+              <CandidateCard
+                candidate={c}
+                assessing={assessing}
+                stampDelay={assessedOnOpen.has(c.rank) ? 0.55 + i * 0.07 : 0}
+              />
             </motion.div>
           ))
         )}

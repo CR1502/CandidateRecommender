@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ChevronDown } from 'lucide-react'
 import type { Candidate } from '../../types'
-import { categoryStyle, pad2 } from '../../theme'
+import { categoryStyle, describeModel, pad2 } from '../../theme'
 import { RecommendationBadge } from './RecommendationBadge'
 import { ScoreBreakdown } from './ScoreBreakdown'
 
@@ -10,11 +10,13 @@ interface Props {
   candidate: Candidate
   /** Delay before the stamp lands, so stamps fall in rank order. */
   stampDelay?: number
+  /** Assessments are still streaming in (a pending card will be filled). */
+  assessing?: boolean
 }
 
 const VISIBLE_SKILLS = 6
 
-export function CandidateCard({ candidate: c, stampDelay = 0 }: Props) {
+export function CandidateCard({ candidate: c, stampDelay = 0, assessing = false }: Props) {
   const [expanded, setExpanded] = useState(false)
   const detailId = useId()
   const cat = categoryStyle(c.category)
@@ -64,7 +66,11 @@ export function CandidateCard({ candidate: c, stampDelay = 0 }: Props) {
 
         {/* Stamp: its own column on wide screens, under the name on narrow ones */}
         <span className="col-start-2 row-start-2 justify-self-start sm:col-start-3 sm:row-start-1 sm:justify-self-center">
-          {c.recommendation && <RecommendationBadge value={c.recommendation} delay={stampDelay} />}
+          {c.recommendation ? (
+            <RecommendationBadge value={c.recommendation} delay={stampDelay} />
+          ) : (
+            c.summary_source === 'pending' && <PendingMark assessing={assessing} />
+          )}
         </span>
 
         {/* Score */}
@@ -105,12 +111,14 @@ export function CandidateCard({ candidate: c, stampDelay = 0 }: Props) {
           >
             <div className="mx-5 border-t border-dashed border-ink-3 pb-6 pt-5 sm:mx-6 sm:ml-[7.5rem]">
               {/* Assessment */}
-              <p className="max-w-3xl text-[17px] leading-relaxed">{c.fit_summary}</p>
-              <p className="label mt-2 normal-case tracking-normal">
-                {c.summary_source === 'llm'
-                  ? 'Written by a local AI model from the resume, with personal details hidden from it. Check it before acting on it.'
-                  : 'Template summary. Start Ollama for an AI-written assessment.'}
-              </p>
+              {c.summary_source === 'pending' ? (
+                <PendingSummary assessing={assessing} />
+              ) : (
+                <>
+                  <p className="max-w-3xl text-[17px] leading-relaxed">{c.fit_summary}</p>
+                  <p className="label mt-2 normal-case tracking-normal">{sourceNote(c)}</p>
+                </>
+              )}
 
               {(c.strengths.length > 0 || c.gaps.length > 0) && (
                 <div className="mt-6 grid gap-6 sm:grid-cols-2">
@@ -136,6 +144,51 @@ export function CandidateCard({ candidate: c, stampDelay = 0 }: Props) {
         )}
       </AnimatePresence>
     </article>
+  )
+}
+
+function sourceNote(c: Candidate): string {
+  const model = describeModel(c.summary_model)
+  if (c.summary_source !== 'llm' || !model) {
+    return 'Template summary. Turn on an LLM (Ollama, or a hosted provider) for a written assessment.'
+  }
+  const who = model.hosted
+    ? `${model.model || 'an AI model'} on ${model.provider}`
+    : `a local AI model${model.model ? ` (${model.model})` : ''}`
+  return `Written by ${who} from the resume, with personal details hidden from it. Check it before acting on it.`
+}
+
+/** Stand-in for the verdict stamp while the assessment is written. */
+function PendingMark({ assessing }: { assessing: boolean }) {
+  return (
+    <span className="label flex items-center gap-1.5 whitespace-nowrap">
+      {assessing ? (
+        <>
+          <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" aria-hidden />
+          Writing notes…
+        </>
+      ) : (
+        'Not assessed'
+      )}
+    </span>
+  )
+}
+
+function PendingSummary({ assessing }: { assessing: boolean }) {
+  if (!assessing) {
+    return (
+      <p className="text-sm text-ink-2">
+        This assessment wasn't finished (the run was cancelled or the page was reloaded). Rank again to get it.
+      </p>
+    )
+  }
+  return (
+    <div aria-busy="true" aria-label="Assessment being written">
+      {[92, 100, 64].map(w => (
+        <span key={w} className="mb-2.5 block h-3.5 animate-pulse bg-paper-sunk" style={{ width: `${w}%`, maxWidth: '48rem' }} />
+      ))}
+      <p className="label mt-3">The AI is writing this assessment. It will appear here.</p>
+    </div>
   )
 }
 

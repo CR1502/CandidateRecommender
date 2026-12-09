@@ -11,7 +11,7 @@ from candidate_recommender.core.llm import LLMError
 
 class FakeLLM:
     """
-    Stands in for OllamaClient: `available` toggles is_available(), `replies`
+    Stands in for an LLM client (OllamaClient / OpenAICompatClient): `available` toggles is_available(), `replies`
     are returned (or raised, if an exception) in order, and every prompt is
     recorded in `calls`.
     """
@@ -21,6 +21,7 @@ class FakeLLM:
         self.replies = list(replies or [])
         self.calls: list[dict[str, Any]] = []
         self.model = "fake-model"
+        self.provider = "ollama"
 
     def is_available(self) -> bool:
         return self.available

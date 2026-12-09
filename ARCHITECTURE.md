@@ -5,12 +5,12 @@
 | Layer | Technology | Why |
 |-------|-----------|-----|
 | Backend API | FastAPI | Async, typed, auto-generates OpenAPI docs |
-| ML Core | sentence-transformers (ranking) + Ollama (assessments) | Both run locally |
+| ML Core | sentence-transformers (ranking) + an LLM for assessments: Ollama locally, or a hosted OpenAI-compatible API (Groq, Cerebras) | Local by default; hosted when deployed, for speed |
 | Frontend | React 19 + Vite | Fast dev loop, good ecosystem |
 | Charts | SVG/CSS components | Readable at a glance; no WebGL, small bundle |
 | Styling | Tailwind CSS | Utility-first styling |
 | State | Zustand | Lightweight, no boilerplate vs Redux |
-| HTTP client | TanStack Query `useMutation` + `fetch` (streams Server-Sent Events) | Loading/error state built in; fetch can read a streamed POST response |
+| HTTP client | `fetch` streaming Server-Sent Events, driven from the Zustand store; TanStack Query for `/health` polling | fetch can read a streamed POST response; the run outlives the Home page |
 | API types | Generated from the OpenAPI schema (`openapi-typescript`) | Frontend types can't drift from the backend |
 
 ---
@@ -36,7 +36,7 @@ CandidateRecommender/
 │       ├── embeddings.py
 │       ├── experience.py
 │       ├── enricher.py
-│       ├── llm.py                  ← Ollama client (structured JSON, availability, cache)
+│       ├── llm.py                  ← LLM clients: Ollama + hosted OpenAI-compatible (structured JSON, rate limits, cache)
 │       ├── redact.py               ← strips personal details before the LLM
 │       ├── summarizer.py
 │       ├── text_cleaner.py
@@ -59,7 +59,7 @@ CandidateRecommender/
     │   ├── store/
     │   │   └── useAppStore.ts      ← Zustand store
     │   ├── components/
-    │   │   ├── layout/             ← Masthead (wordmark + live API/Ollama status)
+    │   │   ├── layout/             ← Masthead (wordmark + live API/LLM status)
     │   │   ├── upload/             ← DropZone, FileList, RankProgressBar
     │   │   └── results/            ← CandidateCard, CategoryStrip, ScoreBreakdown, RecommendationBadge
     │   └── pages/
@@ -146,20 +146,28 @@ top_k:           int             (optional, 1–50; defaults to TOP_CANDIDATES_C
 
 ### `POST /api/rank/stream`
 
-Same form fields and validation as `/api/rank`, but the response is a stream of Server-Sent Events (`text/event-stream`), because LLM assessments take several seconds per candidate:
+Same form fields and validation as `/api/rank`, but the response is a stream of Server-Sent Events (`text/event-stream`). The ranking is sent as soon as scoring is done (about a second), then each assessment as the LLM finishes it:
 
 ```
 event: progress
-data: {"stage": "assessing", "done": 3, "total": 10}     // stages: extracting, ranking, enriching, assessing
+data: {"stage": "assessing", "done": 3, "total": 10}     // stages: extracting, ranking, assessing
+
+event: ranked
+data: { ...RankResponse... }        // final order and scores; every summary_source is "pending"
+
+event: assessment
+data: {"rank": 2, "fit_summary": "...", "strengths": [...], "gaps": [...],
+       "recommendation": "Yes", "summary_source": "llm",
+       "summary_model": "groq/openai/gpt-oss-20b", "matching_skills": [...]}   // one per candidate, in finish order
 
 event: result
-data: { ...RankResponse... }                               // last event on success
+data: { ...RankResponse... }                               // last event on success, everything filled in
 
 event: error
 data: {"detail": "No valid resume text could be extracted..."}   // last event on failure
 ```
 
-Validation errors (415, 413, 422) are returned as normal HTTP responses before the stream starts. The frontend reads the stream with `fetch`, since `EventSource` only supports GET.
+Validation errors (415, 413, 422) are returned as normal HTTP responses before the stream starts. The frontend reads the stream with `fetch`, since `EventSource` only supports GET. If the client disconnects, assessments that haven't started are cancelled, so a closed tab doesn't keep spending a hosted API's quota.
 
 ---
 
@@ -212,8 +220,8 @@ USER
  ▼
 FRONTEND (React)
  │
- │  useMutation → multipart POST /api/rank/stream
- │  progress events drive the progress bar; Cancel aborts the fetch
+ │  store.startRanking() → multipart POST /api/rank/stream
+ │  progress events drive the progress bar; Cancel/Stop aborts the fetch
  ▼
 BACKEND (FastAPI)
  │
@@ -245,20 +253,27 @@ BACKEND (FastAPI)
  │  ┌─────────────────────────────────────────┐
  │  │  For each ranked candidate:              │
  │  │    contact details + keyword skill match │
- │  │    GitHub/portfolio enrichment (parallel)│
- │  │    CandidateSummarizer.batch_assess()    │
- │  │      redact PII → one structured Ollama  │
- │  │      call → summary, strengths, gaps,    │
- │  │      recommendation (template fallback)  │
  │  └─────────────────────────────────────────┘
- │         ↓
- │  Serialise to RankResponse JSON
+ │         ↓  `ranked` event → frontend opens Results
+ │  ┌─────────────────────────────────────────┐
+ │  │  Per candidate, pipelined (best first):  │
+ │  │    GitHub/portfolio enrichment (4 at once│
+ │  │      only when an LLM is available)      │
+ │  │    → CandidateSummarizer.assess_candidate│
+ │  │      redact PII → one structured LLM call│
+ │  │      → summary, strengths, gaps,         │
+ │  │      recommendation (template fallback)  │
+ │  │    LLM_CONCURRENCY at once: 1 on Ollama, │
+ │  │    6 on hosted APIs (rate-limited)       │
+ │  └─────────────────────────────────────────┘
+ │         ↓  `assessment` event per candidate, then `result`
  ▼
 FRONTEND (React)
  │
- │  Zustand store: setResults(result) — persisted to sessionStorage
+ │  Zustand store: setResults(ranked), then applyAssessment(update) per
+ │  event; results persisted to sessionStorage
  │
- │  Navigate to Results page
+ │  Results page is already open; cards fill in as updates arrive
  ▼
 RESULTS PAGE
  │
@@ -286,15 +301,16 @@ The UI is styled as a recruiter's dossier: warm paper, ink, and one vermilion ac
 - **CategoryStrip.** How the shortlist splits across categories. Segments and legend entries filter the list.
 - **ScoreBreakdown.** The three composite components as a ledger with bars and weights, showing "n/a" when a component doesn't apply to the job.
 - **RecommendationBadge.** The LLM's recommendation drawn as a rubber stamp labelled "AI verdict", and titled as a starting point for a human reviewer. Stamps land in rank order when results load.
-- **RankProgressBar.** The pipeline's four stages as a checklist, driven by the SSE progress stream.
-- **Masthead status.** Polls `/api/health` every 30s and shows whether the API is up and AI assessments are on.
+- **RankProgressBar.** Reading and scoring, as a checklist, on the Home page. Once the ranking arrives the results page takes over, with a live "Writing assessments n / 10" bar and a Stop button.
+- **Pending cards.** Until its assessment arrives, a card shows "Writing notes…" in place of the stamp and a placeholder where the summary will be; scores and contact details are available straight away.
+- **Masthead status.** Polls `/api/health` every 30s and shows whether the API is up and AI assessments are on, and which provider writes them (hovering explains that hosted providers receive redacted resume text).
 - **Motion.** Framer Motion, wrapped in `MotionConfig reducedMotion="user"` so the OS "reduce motion" setting is respected.
 
 ---
 
 ## Frontend State
 
-- **Request state** (pending, error, progress) comes from React Query's `useMutation` on the Home page.
+- **The ranking run** lives in the Zustand store (`startRanking`, `cancelRanking`, `run.status`: idle → ranking → assessing → done / error / cancelled), not in a page, because it outlives the Home page: results open while assessments are still streaming. The run itself isn't persisted; after a reload, cards still pending show "Not assessed".
 - **Zustand** holds the form (job description, files) and the results and filters. Results persist to `sessionStorage`, so a refresh keeps them but closing the tab clears them, since they include contact details. Files can't be serialised and aren't persisted.
 
 ---

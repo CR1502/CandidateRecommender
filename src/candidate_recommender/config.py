@@ -5,7 +5,8 @@ Every setting can be overridden with an environment variable of the same
 name (case-insensitive) or a `.env` file in the working directory, e.g.
 
     EMBEDDING_MODEL=BAAI/bge-base-en-v1.5
-    OLLAMA_MODEL=mistral
+    LLM_PROVIDER=groq
+    GROQ_API_KEY=gsk_...
     SCORING_WEIGHTS='{"semantic": 0.5, "skill_coverage": 0.4, "experience": 0.1}'
 """
 
@@ -15,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/candidate_recommender/config.py → repo root
@@ -42,14 +43,63 @@ class ScoringWeights(BaseModel):
         return self
 
 
+class ProviderDefaults(NamedTuple):
+    base_url: str
+    model: str  # empty: LLM_MODEL must be set
+    concurrency: int  # parallel assessments
+    reasoning_effort: str | None  # for reasoning models; "low" keeps replies fast
+
+
+# Hosted providers speak the OpenAI chat-completions format. Models checked
+# against the providers' docs in September 2026 (both retired their
+# self-serve Llama models); see README "Hosted LLM" for limits and prices.
+LLM_PROVIDERS: dict[str, ProviderDefaults] = {
+    "ollama": ProviderDefaults("http://localhost:11434", "gemma4:12b", 1, None),
+    "groq": ProviderDefaults("https://api.groq.com/openai/v1", "openai/gpt-oss-20b", 6, "low"),
+    "cerebras": ProviderDefaults("https://api.cerebras.ai/v1", "gpt-oss-120b", 6, "low"),
+    "openai": ProviderDefaults("https://api.openai.com/v1", "", 6, None),
+}
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Empty variables count as unset (docker-compose passes "" for unset ones)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 
     # Embedding model — bge-small (~130MB) is a big step up from MiniLM with a
     # small size increase. For higher accuracy use BAAI/bge-base-en-v1.5 (~420MB).
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     # BGE models retrieve better when queries carry this prefix (passages don't).
     bge_query_prefix: str = "Represent this sentence for searching relevant passages: "
+
+    # --- LLM for candidate assessments -------------------------------------
+    # "ollama": local and private (default). "groq" / "cerebras" / "openai":
+    # hosted, fast, parallel — use these when deployed. Redacted resume text is
+    # sent to the provider. Without a working LLM, summaries use a template.
+    llm_provider: Literal["ollama", "groq", "cerebras", "openai"] = "ollama"
+    # Model and base URL; empty means the provider's default (LLM_PROVIDERS).
+    # For Ollama, OLLAMA_MODEL / OLLAMA_BASE_URL still work.
+    llm_model: str | None = None
+    llm_base_url: str | None = None
+    # API key for hosted providers: LLM_API_KEY, or the provider's own
+    # variable (GROQ_API_KEY, CEREBRAS_API_KEY, OPENAI_API_KEY).
+    llm_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    cerebras_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+    llm_timeout: int = 60  # seconds per hosted request
+    # For reasoning models on hosted APIs: "low" / "medium" / "high" (gpt-oss),
+    # "none" (Qwen on Cerebras). Empty: the provider default.
+    llm_reasoning_effort: str | None = None
+    # Client-side rate limits for hosted APIs. Requests queue instead of
+    # failing with HTTP 429. Set these to your plan's limits on a free tier,
+    # e.g. Groq free: 30 and 8000; Cerebras trial: 5 and 30000. Empty: no limit.
+    llm_requests_per_minute: int | None = None
+    llm_tokens_per_minute: int | None = None
+    # Candidates assessed at once. Empty: 1 for Ollama (on one GPU, 2 was only
+    # ~16% faster and doubles context memory), the provider default otherwise.
+    llm_concurrency: int | None = None
+    # Hide names, contact details, links, and location from the LLM.
+    redact_pii: bool = True
 
     # Ollama — free local LLM inference. Install from https://ollama.com, then
     # `ollama pull gemma4:12b`. Any Ollama model name works, including GGUF
@@ -60,11 +110,6 @@ class Settings(BaseSettings):
     # Context window. Ollama's default (4096) can cut off a long resume; each
     # extra 2K tokens costs memory (~0.5GB on a 12B model), so don't overshoot.
     llm_num_ctx: int = 6144
-    # Candidates assessed at once. On one GPU, 2 was only ~16% faster than 1
-    # and doubles the context memory; raise it on machines with memory to spare.
-    llm_concurrency: int = 1
-    # Hide names, contact details, links, and location from the LLM.
-    redact_pii: bool = True
 
     scoring_weights: ScoringWeights = ScoringWeights()
     # Raw cosine similarity is rescaled from [floor, ceiling] onto 0–1. Model
@@ -94,6 +139,49 @@ class Settings(BaseSettings):
     ]
     # Built React app, served by FastAPI when present (`npm run build`).
     frontend_dist: Path = REPO_ROOT / "frontend" / "dist"
+
+    @model_validator(mode="after")
+    def _hosted_model_named(self) -> Settings:
+        if self.llm_provider != "ollama" and not self.resolved_llm_model:
+            raise ValueError(f"LLM_PROVIDER={self.llm_provider} needs LLM_MODEL to be set")
+        return self
+
+    # --- Resolved LLM settings (explicit value, else provider default) ------
+
+    @property
+    def resolved_llm_model(self) -> str:
+        if self.llm_model:
+            return self.llm_model
+        if self.llm_provider == "ollama":
+            return self.ollama_model
+        return LLM_PROVIDERS[self.llm_provider].model
+
+    @property
+    def resolved_llm_base_url(self) -> str:
+        if self.llm_base_url:
+            return self.llm_base_url
+        if self.llm_provider == "ollama":
+            return self.ollama_base_url
+        return LLM_PROVIDERS[self.llm_provider].base_url
+
+    @property
+    def resolved_llm_api_key(self) -> str | None:
+        key = self.llm_api_key or getattr(self, f"{self.llm_provider}_api_key", None)
+        return key.get_secret_value() if key else None
+
+    @property
+    def resolved_llm_reasoning_effort(self) -> str | None:
+        if self.llm_reasoning_effort:
+            return self.llm_reasoning_effort
+        if self.llm_model and self.llm_model != LLM_PROVIDERS[self.llm_provider].model:
+            return None  # the default effort was chosen for the default model
+        return LLM_PROVIDERS[self.llm_provider].reasoning_effort
+
+    @property
+    def resolved_llm_concurrency(self) -> int:
+        if self.llm_concurrency:
+            return max(1, self.llm_concurrency)
+        return LLM_PROVIDERS[self.llm_provider].concurrency
 
 
 @lru_cache
