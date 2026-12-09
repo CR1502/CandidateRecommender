@@ -9,6 +9,8 @@ uv run python eval/run_eval.py --min-ndcg 0.93      # fail below a threshold (CI
 EMBEDDING_MODEL=BAAI/bge-base-en-v1.5 SEMANTIC_FLOOR=0.5 uv run python eval/run_eval.py
 ```
 
+CI also uses `--check-regressions` to require every job to reach 0.80 NDCG@5. It keeps the keyword-stuffed resume fifth or later and the long backend resume third or earlier. The report still shows the more ambitious targets for both cases.
+
 Any setting in `src/candidate_recommender/config.py` can be overridden with an
 environment variable for an experiment.
 
@@ -79,16 +81,20 @@ Changing the embedding model changes its cosine range, so re-sweep these values
 - For the ML job, the MLOps engineer (grade 1) ranks #2, ahead of the NLP data scientist (grade 2).
 - `r25` ranks #3 for the backend job, behind a grade-2 Go engineer.
 
-## LLM assessments (Phase 4, September 2026)
+## LLM assessments
 
 `run_llm_eval.py` ranks every resume per job, has the LLM assess the top 5 (what
 a recruiter reads), and compares its recommendation (Strong Yes = 3 … No = 0)
-with the grades. It needs Ollama running:
+with the grades. It runs the same streamed ranking and assessment pipeline as the app, including enrichment and configured parallelism. It reports time to the shortlist, time to each assessment, and time to finish the batch. Use a configured Ollama or hosted model.
 
 ```bash
 uv run python eval/run_llm_eval.py                     # OLLAMA_MODEL from settings
 OLLAMA_MODEL=qwen3:8b uv run python eval/run_llm_eval.py
 ```
+
+### Historical baseline (September 2026)
+
+These results came from the earlier serial evaluator, before source excerpts were required.
 
 | Model | Exact | Within 1 | False "Yes" (grade 0–1) | Missed good ("No" for grade 2–3) | Ungrounded skills | Fallbacks | Latency p50 / p90 |
 |---|---|---|---|---|---|---|---|

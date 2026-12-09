@@ -180,6 +180,11 @@ export interface components {
              * @default []
              */
             gaps: string[];
+            /**
+             * Evidence
+             * @default []
+             */
+            evidence: string[];
             /** Recommendation */
             recommendation?: ("Strong Yes" | "Yes" | "Maybe" | "No") | null;
             /**

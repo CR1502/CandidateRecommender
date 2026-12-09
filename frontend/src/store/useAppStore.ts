@@ -100,7 +100,6 @@ export const useAppStore = create<AppStore>()(
               },
               onAssessment: (update) => current() && get().applyAssessment(update),
             },
-            10,
             mine.signal,
           )
           if (!current()) return

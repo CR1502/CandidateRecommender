@@ -4,15 +4,22 @@ mocked and the LLM unavailable (template summaries, dictionary skills),
 except where a test supplies a fake LLM.
 """
 
+import asyncio
+import io
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
+from fastapi import UploadFile
 from fastapi.testclient import TestClient
 
 from candidate_recommender.api.dependencies import get_embedding_engine, get_summarizer
 from candidate_recommender.api.main import app
+from candidate_recommender.api.services.pipeline import _run_ranking_sync, stream_ranking_pipeline
 from candidate_recommender.core.embeddings import EmbeddingEngine
 from candidate_recommender.core.summarizer import CandidateSummarizer
 
@@ -156,6 +163,8 @@ def test_spa_fallback_serves_index_for_client_routes(tmp_path):
 def _sse_events(text: str) -> list[tuple[str, dict]]:
     events = []
     for block in text.strip().split("\n\n"):
+        if block.startswith(":"):
+            continue
         lines = dict(line.split(": ", 1) for line in block.splitlines())
         events.append((lines["event"], json.loads(lines["data"])))
     return events
@@ -204,26 +213,49 @@ def test_rank_stream_sends_ranking_first_then_assessments_then_result(client):
     assert all(c["fit_summary"] == by_rank[c["rank"]] for c in result["candidates"])
 
 
-def test_rank_stream_with_llm_labels_the_model_and_runs_in_parallel():
-    reply = {
+def _cited_reply():
+    quote = "Python and Docker, 6 years."
+    return {
         "summary": "The candidate built Python services with Docker.",
-        "strengths": ["Python", "Docker"],
+        "summary_quote": quote,
+        "strengths": [{"text": "Python", "quote": quote}],
         "gaps": [],
         "matching_skills": ["Python"],
         "recommendation": "Yes",
+        "recommendation_quote": quote,
     }
-    fake = FakeLLM(replies=[reply] * 3)
+
+
+def test_rank_stream_labels_model_and_sends_keepalive_during_assessment():
+    fake = FakeLLM(replies=[_cited_reply()] * 3)
     fake.provider = "groq"
     summarizer = CandidateSummarizer(client=fake, concurrency=3)
-    with patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""):
-        client = _client_with(summarizer)
-        resp = client.post("/api/rank/stream", data={"job_description": JOB}, files=_stream_files())
-    app.dependency_overrides.clear()
+    generate = fake.generate_json
+
+    def delayed(*args, **kwargs):
+        time.sleep(0.05)
+        return generate(*args, **kwargs)
+
+    try:
+        with (
+            patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""),
+            patch("candidate_recommender.api.services.pipeline._HEARTBEAT_SECONDS", 0.005),
+            patch.object(fake, "generate_json", side_effect=delayed),
+        ):
+            client = _client_with(summarizer)
+            resp = client.post(
+                "/api/rank/stream", data={"job_description": JOB}, files=_stream_files()
+            )
+    finally:
+        app.dependency_overrides.clear()
+        summarizer.close()
 
     updates = [d for n, d in _sse_events(resp.text) if n == "assessment"]
     assert len(fake.calls) == 3
     assert all(u["summary_source"] == "llm" and u["recommendation"] == "Yes" for u in updates)
     assert all(u["summary_model"] == "groq/fake-model" for u in updates)
+    assert all(u["evidence"] for u in updates)
+    assert ": keep-alive\n\n" in resp.text
 
 
 def test_rank_stream_reports_pipeline_errors_as_error_event(client):
@@ -241,31 +273,102 @@ def test_rank_stream_validates_before_streaming(client):
 
 
 def test_stopping_the_pipeline_skips_assessments_not_yet_started():
-    import threading
-
-    from candidate_recommender.api.services.pipeline import _run_ranking_sync
-
-    reply = {
-        "summary": "s",
-        "strengths": [],
-        "gaps": [],
-        "matching_skills": [],
-        "recommendation": "No",
-    }
-    fake = FakeLLM(replies=[reply] * 5)
-    summarizer = CandidateSummarizer(client=fake, concurrency=1)
     stop = threading.Event()
+    fake = FakeLLM(replies=[_cited_reply()] * 5)
+    summarizer = CandidateSummarizer(client=fake, concurrency=1)
+    generate = fake.generate_json
+
+    def stop_after_call(*args, **kwargs):
+        reply = generate(*args, **kwargs)
+        stop.set()
+        return reply
+
     payloads = [
         (f"c{i}.txt", _resume(f"Person {i}", "Python and Docker, 6 years.")) for i in range(5)
     ]
-    with patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""):
-        _run_ranking_sync(
-            JOB,
-            payloads,
-            _engine(),
-            summarizer,
-            top_k=5,
-            on_assessed=lambda _: stop.set(),
-            stop=stop,
+    with (
+        patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""),
+        patch.object(fake, "generate_json", side_effect=stop_after_call),
+    ):
+        _run_ranking_sync(JOB, payloads, _engine(), summarizer, top_k=5, stop=stop)
+    summarizer.close()
+    assert len(fake.calls) == 1
+
+
+def test_two_rankings_share_one_assessment_slot():
+    fake = FakeLLM(replies=[_cited_reply()] * 2)
+    summarizer = CandidateSummarizer(client=fake, concurrency=1)
+    both_submitted = threading.Event()
+    first_started = threading.Event()
+    release = threading.Event()
+    generate = fake.generate_json
+    submit = summarizer.submit_assessment
+    submissions = []
+
+    def hold_slot(*args, **kwargs):
+        reply = generate(*args, **kwargs)
+        first_started.set()
+        assert release.wait(3)
+        return reply
+
+    def submit_and_signal(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        submissions.append(future)
+        if len(submissions) == 2:
+            both_submitted.set()
+        return future
+
+    payloads = [("candidate.txt", _resume("Person", "Python and Docker, 6 years."))]
+    with (
+        patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""),
+        patch.object(fake, "generate_json", side_effect=hold_slot),
+        patch.object(summarizer, "submit_assessment", side_effect=submit_and_signal),
+        ThreadPoolExecutor(max_workers=2) as callers,
+    ):
+        runs = [
+            callers.submit(_run_ranking_sync, JOB, payloads, _engine(), summarizer, 1)
+            for _ in range(2)
+        ]
+        try:
+            assert both_submitted.wait(3) and first_started.wait(3)
+            assert len(fake.calls) == 1
+        finally:
+            release.set()
+        assert all(run.result(timeout=3).candidates[0].summary_source == "llm" for run in runs)
+    summarizer.close()
+
+
+def test_closing_stream_signals_assessment_worker():
+    fake = FakeLLM()
+    summarizer = CandidateSummarizer(client=fake, concurrency=1)
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    def wait_for_disconnect(*args, stop, **kwargs):
+        started.set()
+        if stop.wait(3):
+            cancelled.set()
+        return _cited_reply()
+
+    async def disconnect():
+        upload = UploadFile(
+            io.BytesIO(_resume("Person", "Python and Docker, 6 years.")), filename="c.txt"
         )
-    assert 1 <= len(fake.calls) < 5
+        stream = stream_ranking_pipeline(JOB, [upload], _engine(), summarizer)
+        async for event in stream:
+            if event["event"] == "ranked":
+                assert await asyncio.to_thread(started.wait, 3)
+                await stream.aclose()
+                assert await asyncio.to_thread(cancelled.wait, 3)
+                break
+        else:
+            pytest.fail("ranked event was not delivered")
+
+    try:
+        with (
+            patch("candidate_recommender.api.services.pipeline.enrich_candidate", return_value=""),
+            patch.object(fake, "generate_json", side_effect=wait_for_disconnect),
+        ):
+            asyncio.run(disconnect())
+    finally:
+        summarizer.close()

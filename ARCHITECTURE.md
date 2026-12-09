@@ -111,7 +111,8 @@ top_k:           int             (optional, 1–50; defaults to TOP_CANDIDATES_C
       "matching_skills": ["Python", "FastAPI", "Docker", "AWS", "PostgreSQL"],
       "fit_summary": "The candidate built payment APIs in FastAPI and PostgreSQL...",
       "strengths": ["8 years building payment APIs", "Production Kubernetes on AWS"],
-      "gaps": ["Probe depth with Kafka"],
+      "gaps": ["What production Kafka workloads have you operated?"],
+      "evidence": ["Resume — Built payment APIs in FastAPI and PostgreSQL", "Job description — Operate production Kafka workloads"],
       "recommendation": "Strong Yes",    // null for template summaries
       "summary_source": "llm",           // "llm" | "template"
       "contact": {
@@ -158,7 +159,8 @@ data: { ...RankResponse... }        // final order and scores; every summary_sou
 event: assessment
 data: {"rank": 2, "fit_summary": "...", "strengths": [...], "gaps": [...],
        "recommendation": "Yes", "summary_source": "llm",
-       "summary_model": "groq/openai/gpt-oss-20b", "matching_skills": [...]}   // one per candidate, in finish order
+       "summary_model": "groq/openai/gpt-oss-20b", "matching_skills": [...],
+       "evidence": [...]}                                 // one per candidate, in finish order
 
 event: result
 data: { ...RankResponse... }                               // last event on success, everything filled in
@@ -167,7 +169,7 @@ event: error
 data: {"detail": "No valid resume text could be extracted..."}   // last event on failure
 ```
 
-Validation errors (415, 413, 422) are returned as normal HTTP responses before the stream starts. The frontend reads the stream with `fetch`, since `EventSource` only supports GET. If the client disconnects, assessments that haven't started are cancelled, so a closed tab doesn't keep spending a hosted API's quota.
+Validation errors (415, 413, 422) are returned as normal HTTP responses before the stream starts. The frontend reads the stream with `fetch`, since `EventSource` only supports GET. Idle streams send a keep-alive comment every 15 seconds. A disconnect cancels queued assessments and interrupts rate-limit and retry waits. HTTP calls already sent can run until the provider responds or times out.
 
 ---
 
@@ -262,9 +264,9 @@ BACKEND (FastAPI)
  │  │    → CandidateSummarizer.assess_candidate│
  │  │      redact PII → one structured LLM call│
  │  │      → summary, strengths, gaps,         │
- │  │      recommendation (template fallback)  │
- │  │    LLM_CONCURRENCY at once: 1 on Ollama, │
- │  │    6 on hosted APIs (rate-limited)       │
+ │  │      verdict and cited source excerpts  │
+ │  │    Shared assessment pool per process   │
+ │  │    LLM_CONCURRENCY controls its size     │
  │  └─────────────────────────────────────────┘
  │         ↓  `assessment` event per candidate, then `result`
  ▼
@@ -327,7 +329,7 @@ The regex patterns that extract phone numbers, emails, and LinkedIn handles need
 This app has one main data event (ranking completes) and a handful of UI filters. Redux is overkill. Context re-renders the whole tree on every update. Zustand gives per-slice subscriptions with no boilerplate.
 
 **Why TanStack Query alongside Zustand?**
-TanStack Query handles the request lifecycle (pending, error) for the ranking call. Zustand holds the form and the results, which must outlive the request and survive a refresh. They solve different problems.
+TanStack Query polls service health. Zustand holds the ranking request state, form, and results. The active stream stays alive across page navigation, and the last results survive a refresh.
 
 **Why redact before the LLM?**
 The model doesn't need a name, contact details, or location to judge fit, and seeing them invites bias. The name is taken from the resume's first line, not the filename, so a file like `final_v2.pdf` can't cause ordinary words to be redacted.

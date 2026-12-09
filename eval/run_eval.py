@@ -89,9 +89,7 @@ def evaluate(engine: EmbeddingEngine) -> dict:
     start = time.perf_counter()
     for job_id, jd in jobs.items():
         labels = qrels.get(job_id, {})
-        ranked = engine.rank_candidates(
-            cleaner.prepare_for_embedding(jd), [dict(c) for c in candidates], top_k=len(candidates)
-        )
+        ranked = engine.rank_candidates(jd, [dict(c) for c in candidates], top_k=len(candidates))
         order = [r["filename"] for r in ranked]
         grades = [labels.get(rid, 0) for rid in order]
         top_grade = max(labels.values(), default=0)
@@ -127,6 +125,14 @@ def evaluate(engine: EmbeddingEngine) -> dict:
         "summary": summary,
         "per_job": per_job,
         "calibration": calibration,
+        "trap_ranks": {
+            "keyword_stuffer": min(
+                m["ranks"]["r24_keyword_stuffer_retail"]
+                for job, m in per_job.items()
+                if job != "marketing_manager"
+            ),
+            "late_skills": per_job["backend_python"]["ranks"]["r25_long_manager_skills_at_end"],
+        },
         "seconds": round(elapsed, 2),
     }
 
@@ -165,14 +171,12 @@ def print_report(result: dict) -> None:
         for rid, grade, pct in m["top5"]:
             print(f"    g{grade}  {pct:5.1f}  {rid}")
 
-    ranks = {job: m["ranks"] for job, m in result["per_job"].items()}
-    tech_jobs = [j for j in ranks if j != "marketing_manager"]
-    stuffer = min(ranks[j]["r24_keyword_stuffer_retail"] for j in tech_jobs)
+    traps = result["trap_ranks"]
     print("\nTrap checks")
-    print(f"  keyword-stuffed retail resume, best rank on any tech job: {stuffer} (want > 5)")
     print(
-        f"  long resume w/ skills past ~512 tokens, rank on backend_python: {ranks['backend_python']['r25_long_manager_skills_at_end']} (want <= 2)"
+        f"  keyword-stuffed retail resume, best tech rank: {traps['keyword_stuffer']} (target > 5)"
     )
+    print(f"  long resume with late skills, backend rank: {traps['late_skills']} (target <= 2)")
 
 
 def main() -> None:
@@ -182,6 +186,9 @@ def main() -> None:
     parser.add_argument("--json", type=Path, help="also write full results to this file")
     parser.add_argument(
         "--min-ndcg", type=float, help="exit non-zero if mean NDCG@5 falls below this"
+    )
+    parser.add_argument(
+        "--check-regressions", action="store_true", help="enforce per-job and trap baselines"
     )
     args = parser.parse_args()
 
@@ -194,8 +201,20 @@ def main() -> None:
 
     if args.json:
         args.json.write_text(json.dumps(result, indent=2))
+    failures = []
     if args.min_ndcg is not None and result["summary"]["ndcg@5"] < args.min_ndcg:
-        sys.exit(f"\nFAIL: mean NDCG@5 {result['summary']['ndcg@5']:.3f} < {args.min_ndcg}")
+        failures.append(f"mean NDCG@5 {result['summary']['ndcg@5']:.3f} < {args.min_ndcg}")
+    if args.check_regressions:
+        for job, metrics in result["per_job"].items():
+            if metrics["ndcg@5"] < 0.80:
+                failures.append(f"{job} NDCG@5 {metrics['ndcg@5']:.3f} < 0.80")
+        # Keep the current baseline while the report tracks the higher targets.
+        if result["trap_ranks"]["keyword_stuffer"] < 5:
+            failures.append("keyword-stuffed resume moved above rank 5")
+        if result["trap_ranks"]["late_skills"] > 3:
+            failures.append("long resume with late skills fell below rank 3")
+    if failures:
+        sys.exit("\nFAIL:\n" + "\n".join(failures))
 
 
 if __name__ == "__main__":

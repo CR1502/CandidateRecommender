@@ -46,6 +46,8 @@ jobs:
         run: npm run gen:api && git diff --exit-code src/api/schema.d.ts
       - run: npm run lint
       - run: npm run build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:browser
 
   eval:
     name: Ranking quality (eval set)
@@ -62,7 +64,7 @@ jobs:
           key: hf-${{ hashFiles('src/candidate_recommender/config.py') }}
       - run: uv sync --locked --no-dev
       # Fails if mean NDCG@5 drops below the threshold; current default scores 0.944.
-      - run: uv run --no-dev python eval/run_eval.py --min-ndcg 0.93
+      - run: uv run --no-dev python eval/run_eval.py --min-ndcg 0.93 --check-regressions
         env:
           TQDM_DISABLE: "1"
 

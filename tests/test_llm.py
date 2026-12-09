@@ -3,6 +3,8 @@ Unit tests for the Ollama client. HTTP is mocked; no server needed.
 """
 
 import json
+from concurrent.futures import CancelledError
+from threading import Event
 from unittest.mock import Mock, patch
 
 import pytest
@@ -235,6 +237,18 @@ class TestHostedGenerate:
             with pytest.raises(LLMError, match="rate limit"):
                 client.generate_json("hi", ASSESS_SCHEMA)
 
+    def test_cancellation_during_retry_delay_prevents_another_request(self):
+        client = _hosted()
+        stop = Event()
+        limited = _chat_response("slow down", status=429)
+        with (
+            patch.object(client._session, "post", return_value=limited) as post,
+            patch.object(stop, "wait", side_effect=lambda _: stop.set()),
+            pytest.raises(CancelledError),
+        ):
+            client.generate_json("hi", ASSESS_SCHEMA, stop=stop)
+        assert post.call_count == 1
+
     def test_truncated_reply_raises(self):
         client = _hosted()
         with patch.object(client._session, "post", return_value=_chat_response('{"ok"', "length")):
@@ -308,6 +322,17 @@ class TestRateLimiter:
         ):
             assert limiter.acquire(600) == 0
             assert limiter.acquire(600) == pytest.approx(60, abs=0.1)
+
+    def test_cancelled_wait_does_not_consume_capacity(self):
+        limiter = RateLimiter(requests_per_minute=1, tokens_per_minute=None)
+        stop = Event()
+        limiter.acquire(1)
+        with (
+            patch.object(limiter._cond, "wait", side_effect=lambda **_: stop.set()),
+            pytest.raises(CancelledError),
+        ):
+            limiter.acquire(1, stop)
+        assert len(limiter._sent) == 1
 
 
 def test_factory_builds_hosted_client_from_settings(monkeypatch):

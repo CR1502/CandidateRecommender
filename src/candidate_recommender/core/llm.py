@@ -33,6 +33,7 @@ import json
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import CancelledError
 from typing import Any
 
 import requests
@@ -41,6 +42,11 @@ from loguru import logger
 
 class LLMError(RuntimeError):
     """The model could not produce a usable reply."""
+
+
+def check_cancelled(stop: threading.Event | None) -> None:
+    if stop is not None and stop.is_set():
+        raise CancelledError
 
 
 def model_is_installed(configured: str, installed: list[str]) -> bool:
@@ -151,8 +157,10 @@ class OllamaClient(_BaseClient):
         system: str | None = None,
         num_predict: int = 512,
         temperature: float = 0.2,
+        stop: threading.Event | None = None,
     ) -> dict[str, Any]:
         """Generate a reply constrained to `schema` and return it parsed."""
+        check_cancelled(stop)
         payload: dict[str, Any] = {
             "model": self.model,
             "prompt": prompt,
@@ -172,19 +180,21 @@ class OllamaClient(_BaseClient):
         if hit is not None:
             return hit
 
-        data = self._post(payload)
+        data = self._post(payload, stop)
         if data.get("done_reason") == "length":
             raise LLMError(f"reply truncated at num_predict={num_predict}")
         result = _parse_object(data.get("response", ""))
         self._store(key, result)
         return result
 
-    def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _post(self, payload: dict[str, Any], stop: threading.Event | None) -> dict[str, Any]:
         url = f"{self.base_url}/api/generate"
+        check_cancelled(stop)
         try:
             resp = requests.post(url, json=payload, timeout=self.timeout)
             if resp.status_code == 400 and "think" in resp.text.lower():
                 # Models without a thinking mode reject the flag; retry without it.
+                check_cancelled(stop)
                 payload = {k: v for k, v in payload.items() if k != "think"}
                 resp = requests.post(url, json=payload, timeout=self.timeout)
             resp.raise_for_status()
@@ -248,8 +258,9 @@ class RateLimiter:
         self._sent: list[tuple[float, int]] = []  # (monotonic time, tokens)
         self._cond = threading.Condition()
 
-    def acquire(self, tokens: int) -> float:
+    def acquire(self, tokens: int, stop: threading.Event | None = None) -> float:
         """Wait for capacity; return the seconds waited."""
+        check_cancelled(stop)
         if not self.rpm and not self.tpm:
             return 0.0
         start = time.monotonic()
@@ -257,6 +268,7 @@ class RateLimiter:
         tokens = min(tokens, self.tpm) if self.tpm else tokens
         with self._cond:
             while True:
+                check_cancelled(stop)
                 now = time.monotonic()
                 self._sent = [(t, n) for t, n in self._sent if now - t < 60]
                 used = sum(n for _, n in self._sent)
@@ -266,7 +278,8 @@ class RateLimiter:
                     self._sent.append((now, tokens))
                     return now - start
                 # Wait until the oldest request leaves the window
-                self._cond.wait(timeout=max(0.05, 60 - (now - self._sent[0][0])))
+                wait = max(0.05, 60 - (now - self._sent[0][0]))
+                self._cond.wait(timeout=min(wait, 0.25) if stop is not None else wait)
 
 
 def estimate_tokens(*texts: str | None) -> int:
@@ -361,8 +374,10 @@ class OpenAICompatClient(_BaseClient):
         system: str | None = None,
         num_predict: int = 512,
         temperature: float = 0.2,
+        stop: threading.Event | None = None,
     ) -> dict[str, Any]:
         """Generate a reply constrained to `schema` and return it parsed."""
+        check_cancelled(stop)
         base: dict[str, Any] = {
             "model": self.model,
             "temperature": temperature,
@@ -390,7 +405,7 @@ class OpenAICompatClient(_BaseClient):
                     },
                 },
             }
-            resp = self._post(payload)
+            resp = self._post(payload, stop)
             if resp.status_code == 400 and _rejects_json_schema(resp.text):
                 logger.info(
                     f"{self.provider} model '{self.model}' doesn't support json_schema; "
@@ -409,7 +424,7 @@ class OpenAICompatClient(_BaseClient):
                 "messages": _messages(f"{system}\n\n{guide}" if system else guide, prompt),
                 "response_format": {"type": "json_object"},
             }
-            data = self._json_or_raise(self._post(payload))
+            data = self._json_or_raise(self._post(payload, stop))
 
         try:
             choice = data["choices"][0]
@@ -424,17 +439,18 @@ class OpenAICompatClient(_BaseClient):
         self._store(key, result)
         return result
 
-    def _post(self, payload: dict[str, Any]) -> requests.Response:
+    def _post(self, payload: dict[str, Any], stop: threading.Event | None) -> requests.Response:
         """POST with retries for 429 / 5xx. Returns the final response."""
         url = f"{self.base_url}/chat/completions"
         # Providers count input plus the output budget against per-minute limits
         text = "".join(m["content"] for m in payload["messages"])
         tokens = estimate_tokens(text) + payload["max_completion_tokens"]
         for attempt in range(self.max_retries + 1):
-            waited = self.limiter.acquire(tokens)
+            waited = self.limiter.acquire(tokens, stop)
             if waited > 1:
                 logger.info(f"Waited {waited:.1f}s for the {self.provider} rate limit")
             try:
+                check_cancelled(stop)
                 resp = self._session.post(
                     url, json=payload, headers=self._headers, timeout=self.timeout
                 )
@@ -451,7 +467,10 @@ class OpenAICompatClient(_BaseClient):
                 f"{self.provider} returned HTTP {resp.status_code}; retrying in {wait:.1f}s "
                 f"({attempt + 1}/{self.max_retries})"
             )
-            time.sleep(wait)
+            if stop is None:
+                time.sleep(wait)
+            else:
+                stop.wait(wait)
         raise AssertionError("unreachable")
 
     def _json_or_raise(self, resp: requests.Response) -> dict[str, Any]:

@@ -38,6 +38,7 @@ from candidate_recommender.core.text_cleaner import TextCleaner
 _settings = get_settings()
 _file_processor = FileProcessor(max_file_size_mb=_settings.max_file_size_mb)
 _text_cleaner = TextCleaner()
+_HEARTBEAT_SECONDS = 15
 
 # progress(stage, done, total). Stages, in order: extracting, ranking,
 # assessing (which includes following each candidate's GitHub/portfolio links).
@@ -101,12 +102,11 @@ def _run_ranking_sync(
 
     # --- 2. Rank ---
     progress("ranking", 0, 1)
-    clean_jd = _text_cleaner.prepare_for_embedding(job_description)
-    ranked = embedding_engine.rank_candidates(clean_jd, resumes, top_k=top_k)
+    ranked = embedding_engine.rank_candidates(job_description, resumes, top_k=top_k)
     progress("ranking", 1, 1)
 
     # --- 3. Contact info and keyword skill matches (on raw text) ---
-    jd_skills = {s.lower() for s in _text_cleaner.extract_key_skills(clean_jd)}
+    jd_skills = {s.lower() for s in _text_cleaner.extract_key_skills(job_description)}
     for candidate in ranked:
         raw = candidate.get("raw_text", candidate["text"])
         candidate["contact"] = _text_cleaner.extract_contact_details(raw)
@@ -126,6 +126,8 @@ def _run_ranking_sync(
     for candidate in ranked:
         candidate.setdefault("summary_source", "pending")
     on_ranked(response(ranked))
+    if stop is not None and stop.is_set():
+        return response(ranked)
 
     # --- 4. Per candidate: follow GitHub/portfolio links, then assess ---
     # Pipelined: a candidate's assessment starts as soon as its own links are
@@ -134,35 +136,47 @@ def _run_ranking_sync(
     use_llm = summarizer.llm_available()
     total = len(ranked)
     progress("assessing", 0, total)
-    with (
-        ThreadPoolExecutor(max_workers=4) as enrich_pool,
-        ThreadPoolExecutor(max_workers=summarizer.workers(use_llm)) as assess_pool,
-    ):
-        pending: dict[Future, tuple[str, dict]] = {}
-        for candidate in ranked:  # best first, so the top candidates finish first
-            if use_llm:
-                pending[enrich_pool.submit(_enrich, candidate)] = ("enrich", candidate)
-            else:
-                future = assess_pool.submit(summarizer.assess_candidate, candidate, clean_jd, False)
-                pending[future] = ("assess", candidate)
-        done_count = 0
-        while pending:
-            if stop is not None and stop.is_set():
-                # Don't spend LLM calls (or rate-limit budget) on a closed stream
-                skipped = sum(future.cancel() for future in pending)  # in-flight calls finish
-                logger.info(f"Client disconnected; skipped {skipped} assessment(s) not yet started")
+    done_count = 0
+
+    def publish(candidate, assessment):
+        nonlocal done_count
+        summarizer.apply(candidate, assessment)
+        done_count += 1
+        on_assessed(_to_assessment_update(candidate))
+        progress("assessing", done_count, total)
+
+    def stopped() -> bool:
+        return stop is not None and stop.is_set()
+
+    if not use_llm:
+        for candidate in ranked:
+            if stopped():
                 break
-            finished, _ = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+            publish(candidate, summarizer.assess_candidate(candidate, job_description, False))
+        return response(ranked)
+
+    enrich_pool = ThreadPoolExecutor(max_workers=4)
+    pending: dict[Future, tuple[str, dict]] = (
+        {enrich_pool.submit(_enrich, candidate): ("enrich", candidate) for candidate in ranked}
+        if not stopped()
+        else {}
+    )
+    try:
+        while pending and not stopped():
+            finished, _ = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
             for future in finished:
+                if stopped():
+                    break
                 kind, candidate = pending.pop(future)
                 if kind == "enrich":
-                    job = assess_pool.submit(summarizer.assess_candidate, candidate, clean_jd, True)
+                    job = summarizer.submit_assessment(candidate, job_description, stop)
                     pending[job] = ("assess", candidate)
-                    continue
-                summarizer.apply(candidate, future.result())
-                done_count += 1
-                on_assessed(_to_assessment_update(candidate))
-                progress("assessing", done_count, total)
+                else:
+                    publish(candidate, future.result())
+    finally:
+        for future in pending:
+            future.cancel()
+        enrich_pool.shutdown(wait=False, cancel_futures=True)
 
     return response(ranked)
 
@@ -195,9 +209,19 @@ async def run_ranking_pipeline(
     top_k: int = 10,
 ) -> RankResponse:
     file_payloads = await _read_uploads(files)
-    return await asyncio.to_thread(
-        _run_ranking_sync, job_description, file_payloads, embedding_engine, summarizer, top_k
-    )
+    stop = threading.Event()
+    try:
+        return await asyncio.to_thread(
+            _run_ranking_sync,
+            job_description,
+            file_payloads,
+            embedding_engine,
+            summarizer,
+            top_k,
+            stop=stop,
+        )
+    finally:
+        stop.set()
 
 
 async def stream_ranking_pipeline(
@@ -222,13 +246,15 @@ async def stream_ranking_pipeline(
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
+    stop = threading.Event()
+
     def emit(event: dict[str, Any]) -> None:
-        loop.call_soon_threadsafe(events.put_nowait, event)
+        if not stop.is_set():
+            loop.call_soon_threadsafe(events.put_nowait, event)
 
     def progress(stage: str, done: int, total: int) -> None:
         emit({"event": "progress", "stage": stage, "done": done, "total": total})
 
-    stop = threading.Event()
     task = asyncio.create_task(
         asyncio.to_thread(
             _run_ranking_sync,
@@ -243,20 +269,31 @@ async def stream_ranking_pipeline(
             stop,
         )
     )
+    getter = asyncio.create_task(events.get())
     try:
-        while not task.done():
-            getter = asyncio.create_task(events.get())
-            finished, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
+        while True:
+            finished, _ = await asyncio.wait(
+                {getter, task}, timeout=_HEARTBEAT_SECONDS, return_when=asyncio.FIRST_COMPLETED
+            )
             if getter in finished:
                 yield getter.result()
-            else:
+                getter = asyncio.create_task(events.get())
+            if task in finished:
                 getter.cancel()
+                break
+            if not finished:
+                yield {"event": "heartbeat"}
         while not events.empty():
             yield events.get_nowait()
         yield {"event": "result", "data": task.result()}  # re-raises pipeline errors
     finally:
         # Runs when the client disconnects mid-stream (generator closed/cancelled)
         stop.set()
+        getter.cancel()
+        if not task.done():
+            task.cancel()
+        elif not task.cancelled():
+            task.exception()
 
 
 def _run_extract_sync(
@@ -304,6 +341,7 @@ def _to_candidate_result(c: dict) -> CandidateResult:
         fit_summary=c.get("fit_summary", ""),
         strengths=c.get("strengths", []),
         gaps=c.get("gaps", []),
+        evidence=c.get("evidence", []),
         recommendation=c.get("recommendation"),
         summary_source=c.get("summary_source", "template"),
         summary_model=c.get("summary_model"),
@@ -317,6 +355,7 @@ def _to_assessment_update(c: dict) -> AssessmentUpdate:
         fit_summary=c.get("fit_summary", ""),
         strengths=c.get("strengths", []),
         gaps=c.get("gaps", []),
+        evidence=c.get("evidence", []),
         recommendation=c.get("recommendation"),
         summary_source=c.get("summary_source", "template"),
         summary_model=c.get("summary_model"),

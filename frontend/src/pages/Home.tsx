@@ -165,7 +165,7 @@ export default function Home() {
               ) : (
                 <motion.p key="hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-sm text-ink-2">
                   {files.length > 0
-                    ? `${files.length} resume${files.length === 1 ? '' : 's'} ready. The top 10 are returned with scores and notes.`
+                    ? `${files.length} resume${files.length === 1 ? '' : 's'} ready to rank.`
                     : 'Resumes are processed on this machine. The only outside requests go to GitHub and portfolio links found in them.'}
                 </motion.p>
               )}
