@@ -112,6 +112,18 @@ class TestEmbeddingEngine:
 
         assert [r["candidate_name"] for r in ranked] == ["A"]
 
+    def test_rank_candidates_drops_resumes_without_text(self):
+        # An empty resume used to misalign chunk scores and crash in np.max
+        self.mock_model.encode.side_effect = [np.array([1.0, 0.0]), np.array([[1.0, 0.0]])]
+        resumes = [
+            {"text": "", "candidate_name": "Blank", "filename": "blank.txt"},
+            {"text": "Real resume", "candidate_name": "A", "filename": "a.txt"},
+        ]
+
+        ranked = self.engine.rank_candidates("Some job description", resumes)
+
+        assert [r["candidate_name"] for r in ranked] == ["A"]
+
     def test_rank_candidates(self):
         """Test candidate ranking."""
         job_description = "Python developer with ML experience"

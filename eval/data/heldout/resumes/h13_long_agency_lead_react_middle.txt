@@ -1,0 +1,42 @@
+Nikolai Sørensen
+Copenhagen, Denmark · nikolai.sorensen@example.com · https://nikolai.example.com
+
+Profile
+Developer with thirteen years of web work, from WordPress sites to product engineering. I'm now a technical lead at a digital agency, where I split my time between Node.js back ends, client workshops and code review.
+
+Experience
+
+Technical Lead — Fjordlight Digital (agency)                                       Jan 2023 – Present
+- Lead a team of five developers on client builds for retail and public-sector clients
+- Design Node.js (NestJS) APIs and integrations with headless CMSs (Contentful, Sanity)
+- Review frontend pull requests in React and Vue; set up shared ESLint, Prettier and CI templates
+- Built a Next.js and Sanity starter kit that the agency now uses for most marketing-site builds
+- Run discovery workshops and estimates with account managers
+- Hiring and mentoring; started a weekly internal tech talk
+
+Frontend Engineer, later Senior Frontend Engineer — Klokke (shift-planning SaaS)   Mar 2019 – Dec 2022
+- Rewrote the shift-planning calendar from Backbone to React and TypeScript; the most complex screen in the product, with drag and drop and virtualised rendering for 2,000+ shifts
+- Moved the customer portal to Next.js with server-side rendering for faster first loads
+- Built shared form and table components with styled-components and contributed them to an internal component catalogue
+- Profiled and fixed render performance in the planner with the React Profiler and memoisation, so scrolling stayed smooth on mid-range laptops
+- Added Jest and React Testing Library tests and owned the frontend CI pipeline
+- Worked with the product designer on keyboard support for the planner
+- Mentored two junior developers through their first year of TypeScript
+
+Web Developer — Pixelhus (agency)                                                  Aug 2015 – Feb 2019
+- WordPress and PHP themes and plugins with jQuery front ends
+- Some AngularJS for a ticketing client
+- Responsive email templates for retail newsletters
+- Maintained the shared Sass toolkit used across client themes
+
+Junior Web Developer — Freelance                                                   2013 – 2015
+- Websites for local businesses, mostly WordPress
+
+Education
+AP Degree in Computer Science (Datamatiker), Copenhagen School of Design and Technology, 2013
+
+Skills
+JavaScript, TypeScript, React, Next.js, Node.js, NestJS, Vue, PHP, WordPress, HTML, CSS, styled-components, Jest, PostgreSQL, Docker
+
+Languages
+Danish (native), English (fluent), German (basic)

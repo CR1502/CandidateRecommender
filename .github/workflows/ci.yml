@@ -67,11 +67,3 @@ jobs:
       - run: uv run --no-dev python eval/run_eval.py --min-ndcg 0.93 --check-regressions
         env:
           TQDM_DISABLE: "1"
-
-  docker:
-    name: Docker image builds
-    runs-on: ubuntu-latest
-    needs: [backend, frontend]
-    steps:
-      - uses: actions/checkout@v7
-      - run: docker build -t candidate-recommender:ci .

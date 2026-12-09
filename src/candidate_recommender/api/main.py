@@ -5,8 +5,8 @@ Run (development):
     uv run uvicorn candidate_recommender.api.main:app --reload --port 8000
 
 The frontend (React/Vite) runs separately on http://localhost:5173 in dev.
-In production, `npm run build` outputs to frontend/dist/ which this app
-serves as static files — no separate process needed.
+`make start` builds it into frontend/dist/, which this app serves as static
+files on http://127.0.0.1:8000, so one process runs everything.
 """
 
 from __future__ import annotations
@@ -91,11 +91,12 @@ class SPAStaticFiles(StaticFiles):
             return await super().get_response("index.html", scope)
 
 
-# Serve built frontend in production (after `npm run build`)
+# Serve the built frontend (after `npm run build`)
 if settings.frontend_dist.is_dir():
     app.mount("/", SPAStaticFiles(directory=settings.frontend_dist, html=True), name="static")
     logger.info(f"Serving frontend from {settings.frontend_dist}")
 
 
 if __name__ == "__main__":
-    uvicorn.run("candidate_recommender.api.main:app", host="0.0.0.0", port=8000, reload=True)
+    # Loopback only: the app is reachable from this Mac, not the network.
+    uvicorn.run("candidate_recommender.api.main:app", host="127.0.0.1", port=8000, reload=True)

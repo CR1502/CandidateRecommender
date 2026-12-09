@@ -1,0 +1,29 @@
+Mei-Ling Hsu
+mei.hsu@example.com · (555) 402-1189 · Denver, CO · https://meihsu.example.com
+
+SKILLS
+Kubernetes (EKS), Terraform, Terragrunt, AWS, Helm, GitHub Actions, Argo CD, Prometheus, Grafana, Loki, PagerDuty, Linux, TCP/IP, DNS, Python, Bash
+
+EXPERIENCE
+
+Site Reliability Engineer — Pinecastle Software (B2B scheduling SaaS)        Feb 2022 – Present
+- One of four SREs running 11 EKS clusters across three AWS regions
+- Rewrote our Terraform into reusable modules with Terragrunt; nightly drift checks run in GitHub Actions
+- Built the shared Helm chart and deploy workflow that every product team now ships with
+- Replaced static Nagios checks with Prometheus alerts tied to SLOs; pages per week fell from about 40 to 9
+- Incident commander on the rotation; wrote or reviewed more than 30 postmortems
+- Python tooling for certificate rotation and node draining during AMI upgrades
+
+DevOps Engineer — Calloway Health IT                                          Jul 2019 – Jan 2022
+- Managed AWS accounts for a HIPAA-regulated product: VPCs, IAM, RDS, load balancers
+- Moved deployments from hand-run Ansible to Jenkins pipelines, then to containers on EKS
+- Linux fleet patching and on-call for the hosting team
+
+Systems Administrator — Front Range Community College                        Jun 2017 – Jun 2019
+- Linux and VMware administration, backups, and network troubleshooting with campus IT
+
+EDUCATION
+B.S. Information Technology, Colorado State University, 2017
+
+CERTIFICATIONS
+Certified Kubernetes Administrator (2023), AWS Solutions Architect – Associate (2021)

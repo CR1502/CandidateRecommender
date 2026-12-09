@@ -582,6 +582,14 @@
             },
             "type": "array",
             "title": "Candidates"
+          },
+          "skipped_files": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedFile"
+            },
+            "type": "array",
+            "title": "Skipped Files",
+            "default": []
           }
         },
         "type": "object",
@@ -592,6 +600,25 @@
           "candidates"
         ],
         "title": "RankResponse"
+      },
+      "SkippedFile": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "reason"
+        ],
+        "title": "SkippedFile",
+        "description": "An upload that wasn't ranked, and why."
       },
       "ValidationError": {
         "properties": {

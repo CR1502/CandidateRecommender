@@ -287,6 +287,32 @@ class TestHostedAvailability:
         with patch.object(client._session, "get", return_value=self._models(status, ids)):
             assert client.is_available() is expected
 
+    def test_local_server_needs_no_key_and_sends_no_auth_header(self):
+        client = OpenAICompatClient("http://localhost:1234/v1", None, "m", require_key=False)
+        with patch.object(client._session, "get", return_value=self._models()) as get:
+            assert client.is_available()
+        assert "Authorization" not in get.call_args.kwargs["headers"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [ValueError("not JSON"), ["m"], {"data": "m"}, {"data": None}],
+        ids=["not-json", "list", "data-string", "data-null"],
+    )
+    def test_malformed_models_reply_means_unavailable_not_an_error(self, body):
+        resp = Mock(status_code=200, ok=True)
+        if isinstance(body, Exception):
+            resp.json.side_effect = body
+        else:
+            resp.json.return_value = body
+        client = _hosted()
+        with patch.object(client._session, "get", return_value=resp):
+            assert client.is_available() is False
+
+    def test_unexpected_check_error_means_unavailable(self):
+        client = _hosted()
+        with patch.object(client, "_check", side_effect=RuntimeError("boom")):
+            assert client.is_available() is False
+
 
 class TestRateLimiter:
     def test_unlimited_never_waits(self):
@@ -346,6 +372,35 @@ def test_factory_builds_hosted_client_from_settings(monkeypatch):
     assert client.provider == "cerebras" and client.model == "gpt-oss-120b"
     assert client.base_url == "https://api.cerebras.ai/v1" and client.api_key == "csk-test"
     assert client.reasoning_effort == "low" and client.limiter.rpm == 5
+
+
+@pytest.mark.parametrize(
+    "base_url", ["http://localhost:1234/v1", "http://127.0.0.1:8080/v1", "http://[::1]:8000/v1"]
+)
+def test_factory_treats_a_server_on_this_machine_as_local(monkeypatch, base_url):
+    from candidate_recommender.config import Settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("LLM_BASE_URL", base_url)
+    monkeypatch.setenv("LLM_MODEL", "qwen3-8b")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    settings = Settings(_env_file=None)
+    client = make_llm_client(settings)
+    assert client.provider == "local" and client.require_key is False
+    assert client.model == "qwen3-8b" and settings.resolved_llm_concurrency == 1
+    assert client.timeout == 180  # local hardware is slower than a hosted API
+
+
+def test_factory_requires_a_key_for_a_hosted_openai_compatible_api(monkeypatch):
+    from candidate_recommender.config import Settings
+
+    monkeypatch.setenv("LLM_PROVIDER", "openai")
+    monkeypatch.setenv("LLM_BASE_URL", "https://openrouter.ai/api/v1")
+    monkeypatch.setenv("LLM_MODEL", "some/model")
+    settings = Settings(_env_file=None)
+    client = make_llm_client(settings)
+    assert client.provider == "openrouter.ai" and client.require_key is True
+    assert settings.resolved_llm_concurrency > 1 and client.timeout == 60
 
 
 def test_factory_defaults_to_ollama(monkeypatch):

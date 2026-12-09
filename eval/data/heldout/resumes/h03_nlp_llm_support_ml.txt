@@ -1,0 +1,29 @@
+Arjun Venkataraman
+Bengaluru (open to remote) · arjun.v@example.com · https://arjunv.example.com
+
+Machine learning engineer working on language models in production. Six years shipping NLP features in customer-facing products.
+
+EXPERIENCE
+
+ML Engineer, Quillstack (helpdesk software) — Jan 2023 – Present
+• Fine-tuned Llama and Mistral models with LoRA (HuggingFace Transformers, PEFT) for ticket summarisation; human-rated quality up 22% over the prompted baseline
+• Built the retrieval behind our agent-assist feature: sentence-transformer embeddings, hybrid BM25 and vector search in Qdrant, cross-encoder reranking
+• Wrote the offline evaluation harness (PyTorch, custom metrics, LLM-as-judge calibrated against human ratings) that gates every model release
+• Serve models with vLLM on Kubernetes; experiments and model registry in MLflow; quality dashboards in Grafana
+• Work with two product managers on the roadmap; turned a hackathon intent-detection prototype into a feature used by 600 customers
+
+Machine Learning Engineer, Rupee Ledger (fintech) — Jul 2020 – Dec 2022
+• Fine-tuned BERT and DistilBERT classifiers for transaction categorisation and complaint routing
+• Moved training from notebooks to reproducible PyTorch Lightning pipelines; models shipped as Docker images behind FastAPI
+• Set up labelling with an annotation vendor and used active learning to cut labelling cost
+
+EDUCATION
+M.Tech Computer Science, IIIT Hyderabad, 2020 (thesis: low-resource named entity recognition for Kannada)
+B.E. Electronics, PES University, 2017
+
+PUBLICATIONS AND OPEN SOURCE
+• Workshop paper on low-resource NER, 2020
+• Maintainer of a small retrieval-evaluation library (https://arjunv.example.com/evalkit)
+
+SKILLS
+Python, PyTorch, HuggingFace Transformers / PEFT / Datasets, sentence-transformers, vLLM, Qdrant, FAISS, MLflow, Docker, Kubernetes, FastAPI, SQL

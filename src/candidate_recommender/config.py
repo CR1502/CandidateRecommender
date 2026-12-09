@@ -15,6 +15,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, NamedTuple
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -43,6 +44,12 @@ class ScoringWeights(BaseModel):
         return self
 
 
+def is_local_url(url: str) -> bool:
+    """True if `url` points at this machine (localhost, 127.x.x.x, or ::1)."""
+    host = (urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "::1") or host.startswith("127.")
+
+
 class ProviderDefaults(NamedTuple):
     base_url: str
     model: str  # empty: LLM_MODEL must be set
@@ -62,7 +69,7 @@ LLM_PROVIDERS: dict[str, ProviderDefaults] = {
 
 
 class Settings(BaseSettings):
-    # Empty variables count as unset (docker-compose passes "" for unset ones)
+    # Empty variables count as unset
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 
     # Embedding model — bge-small (~130MB) is a big step up from MiniLM with a
@@ -86,7 +93,9 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     cerebras_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
-    llm_timeout: int = 60  # seconds per hosted request
+    # Seconds per request. Empty: 60 for a hosted API, 180 for a server on
+    # this machine, where a 12B model can take a minute per candidate.
+    llm_timeout: int | None = None
     # For reasoning models on hosted APIs: "low" / "medium" / "high" (gpt-oss),
     # "none" (Qwen on Cerebras). Empty: the provider default.
     llm_reasoning_effort: str | None = None
@@ -178,9 +187,19 @@ class Settings(BaseSettings):
         return LLM_PROVIDERS[self.llm_provider].reasoning_effort
 
     @property
+    def resolved_llm_timeout(self) -> int:
+        if self.llm_timeout:
+            return self.llm_timeout
+        return 180 if is_local_url(self.resolved_llm_base_url) else 60
+
+    @property
     def resolved_llm_concurrency(self) -> int:
         if self.llm_concurrency:
             return max(1, self.llm_concurrency)
+        if is_local_url(self.resolved_llm_base_url):
+            # One local GPU: parallel requests mostly queue, and queued ones
+            # can run past LLM_TIMEOUT.
+            return 1
         return LLM_PROVIDERS[self.llm_provider].concurrency
 
 

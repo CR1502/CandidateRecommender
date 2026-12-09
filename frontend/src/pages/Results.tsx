@@ -10,7 +10,11 @@ import { CategoryStrip } from '../components/results/CategoryStrip'
 const STANDOUT = new Set(['Perfect Match', 'Ideal Candidate'])
 
 function csvCell(value: string | number): string {
-  const s = String(value)
+  let s = String(value)
+  // Spreadsheet apps run text starting with = + - @ (or a tab or carriage
+  // return) as a formula, and resume text is written by candidates. A leading
+  // apostrophe keeps it as text.
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -48,7 +52,7 @@ const rise: Variants = {
 
 export default function Results() {
   const {
-    candidates, totalProcessed, totalDurationMs, jobDescriptionSnapshot,
+    candidates, skippedFiles, totalProcessed, totalDurationMs, jobDescriptionSnapshot,
     showNotRecommended, setShowNotRecommended,
     categoryFilter, setCategoryFilter,
     searchQuery, setSearchQuery,
@@ -152,6 +156,20 @@ export default function Results() {
             Stop
           </button>
         </div>
+      )}
+      {skippedFiles.length > 0 && (
+        <details className="border-b border-rule py-3 text-sm text-ink-2">
+          <summary className="cursor-pointer">
+            {skippedFiles.length} {skippedFiles.length === 1 ? 'file was' : 'files were'} not ranked
+          </summary>
+          <ul className="mt-2 space-y-1">
+            {skippedFiles.map((f, i) => (
+              <li key={`${f.filename}-${i}`}>
+                <span className="font-mono text-xs text-ink">{f.filename}</span> — {f.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {run.status === 'error' && pendingCount > 0 && (
         <p role="alert" className="border-b border-rule py-3 text-sm text-accent">

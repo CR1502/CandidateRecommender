@@ -1,0 +1,38 @@
+Hannah Lindqvist
+Brooklyn, NY | hannah.lindqvist@example.com | (555) 774-0136 | https://hannahlindqvist.example.com
+
+Digital marketing manager with ten years in e-commerce, six of them in beauty and personal care. I run paid acquisition, lifecycle and SEO, and I'm happiest when the dashboard and the creative brief agree with each other.
+
+EXPERIENCE
+
+Senior Growth Marketing Manager — Fernleaf Botanicals (DTC skincare)               May 2022 – Present
+- Own a $450K/month paid budget across Meta, Google (Search, Shopping, Performance Max) and TikTok; blended CAC down 18% year over year while revenue grew 2.1x
+- Manage a team of three (paid social specialist, email and SMS manager, content coordinator), our creative agency, and a roster of about 25 UGC creators
+- Rebuilt the Klaviyo lifecycle program (welcome, replenishment and win-back flows); email now drives 31% of revenue, up from 19%
+- Launched TikTok Shop and Spark Ads; TikTok became our second-largest acquisition channel within nine months
+- Set up GA4 and server-side tracking with our developer, and built the weekly ROAS and cohort LTV report for the CEO and board
+- Ran geo-holdout incrementality tests to settle a long-running argument about branded search spend
+
+Digital Marketing Manager — Plume & Pine (clean beauty retailer)                    Mar 2019 – Apr 2022
+- Managed Google Ads and Meta campaigns (about $120K/month) and the relationship with our SEO agency
+- Grew organic traffic 140% in two years with an ingredient glossary and a how-to content program
+- Hired and managed a marketing coordinator and two freelance writers
+- Ran landing page A/B tests that lifted conversion rate from 2.4% to 3.3%
+- Wrote the monthly channel report for the leadership team
+
+Marketing Specialist — Northbound Outfitters (outdoor apparel e-commerce)            Jun 2016 – Feb 2019
+- Built and optimised Google Shopping campaigns and product feeds
+- Wrote weekly promotional emails in Mailchimp and managed the send calendar
+- Pulled weekly channel reporting from Google Analytics into Excel for the e-commerce director
+
+Marketing Assistant — Harlow & Finch (PR agency)                                    Aug 2015 – May 2016
+- Media lists, press release drafts and event support for consumer brands
+
+EDUCATION
+B.A. Communications, Boston University, 2015
+
+CERTIFICATIONS
+Google Ads Search and Shopping; Meta Certified Media Buying Professional; HubSpot Inbound Marketing
+
+TOOLS
+Google Ads, Meta Ads Manager, TikTok Ads, GA4, Looker Studio, Klaviyo, Attentive, Shopify, Semrush, Ahrefs, Figma (basic)

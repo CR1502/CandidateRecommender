@@ -31,6 +31,7 @@ const ranked: RankResponse = {
   total_processed: 1,
   total_duration_ms: 100,
   job_description: jobDescription,
+  skipped_files: [],
 }
 
 type Harness = Window & {
@@ -39,7 +40,7 @@ type Harness = Window & {
   rankingForm: { description: FormDataEntryValue | null; filenames: string[]; topK: boolean }
 }
 
-async function openShortlist(page: Page) {
+async function openShortlist(page: Page, initial: RankResponse = ranked) {
   await page.route('**/api/health', route => route.fulfill({ json: {
     status: 'ok', llm_available: true, llm_provider: 'ollama', llm_model: 'test-model',
   } }))
@@ -67,7 +68,7 @@ async function openShortlist(page: Page) {
       })
       return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }))
     }
-  }, { initial: event('ranked', ranked), heartbeat: ': keep-alive\n\n' })
+  }, { initial: event('ranked', initial), heartbeat: ': keep-alive\n\n' })
 
   await page.goto('/')
   await page.getByLabel('Job description').fill(jobDescription)
@@ -76,7 +77,7 @@ async function openShortlist(page: Page) {
   })
   await page.getByRole('button', { name: 'Rank candidates' }).click()
   await expect(page).toHaveURL(/\/results$/)
-  await expect(page.getByText('Sample Engineer')).toBeVisible()
+  await expect(page.getByText(initial.candidates[0].candidate_name)).toBeVisible()
   await expect(page.getByText('Writing assessments')).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as Harness).rankingForm)).toEqual({
     description: jobDescription, filenames: ['candidate.txt'], topK: false,
@@ -130,4 +131,27 @@ test('stops the request and marks unassessed rows in the partial CSV', async ({ 
   const csv = await exportCsv(page, 'Export partial CSV')
   expect(csv.filename).toBe('candidates-partial.csv')
   expect(csv.text).toContain(',Not assessed,')
+})
+
+test('lists skipped files and keeps candidate text from running as spreadsheet formulas', async ({ page }) => {
+  const hostile: Candidate = {
+    ...candidate,
+    candidate_name: '=HYPERLINK("http://example.test","Open")',
+    matching_skills: ['@SUM(A1)', 'Python'],
+    contact: { phone: '+1 555 0100' },
+  }
+  await openShortlist(page, {
+    ...ranked,
+    candidates: [hostile],
+    skipped_files: [{ filename: 'divider.txt', reason: 'No readable words, only symbols or divider lines.' }],
+  })
+  await page.getByText('1 file was not ranked').click()
+  await expect(page.getByText('No readable words, only symbols or divider lines.')).toBeVisible()
+
+  const csv = await exportCsv(page, 'Export partial CSV')
+  const row = csv.text.split('\n')[1]
+  expect(row).toContain(`"'=HYPERLINK(""http://example.test"",""Open"")"`)
+  expect(row).toContain(`'@SUM(A1); Python`)
+  expect(row).toContain(`'+1 555 0100`)
+  expect(row).toMatch(/^1,/)  // numbers are left alone
 })

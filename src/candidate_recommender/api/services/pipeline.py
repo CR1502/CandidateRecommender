@@ -11,7 +11,9 @@ results in about a second while the LLM writes notes.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import io
+import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -27,6 +29,7 @@ from candidate_recommender.api.schemas.responses import (
     ContactInfo,
     ExtractResponse,
     RankResponse,
+    SkippedFile,
 )
 from candidate_recommender.config import get_settings
 from candidate_recommender.core.embeddings import EmbeddingEngine
@@ -39,6 +42,9 @@ _settings = get_settings()
 _file_processor = FileProcessor(max_file_size_mb=_settings.max_file_size_mb)
 _text_cleaner = TextCleaner()
 _HEARTBEAT_SECONDS = 15
+# A file needs a few real words to rank; divider-only text cleans to nothing.
+_WORD = re.compile(r"[^\W\d_]{2,}")
+_MIN_WORDS = 5
 
 # progress(stage, done, total). Stages, in order: extracting, ranking,
 # assessing (which includes following each candidate's GitHub/portfolio links).
@@ -67,38 +73,54 @@ def _run_ranking_sync(
     """`stop`, once set (the client went away), cancels assessments not yet started."""
     start = time.time()
 
-    # --- 1. Extract text ---
+    # --- 1. Extract text; every file is ranked or skipped with a reason ---
     resumes: list[dict] = []
+    skipped: list[SkippedFile] = []
+    first_with_text: dict[str, str] = {}  # cleaned-text hash -> first filename
+
+    def skip(filename: str, reason: str) -> None:
+        logger.warning(f"Skipping {filename}: {reason}")
+        skipped.append(SkippedFile(filename=filename, reason=reason))
+
     for i, (filename, content) in enumerate(file_payloads):
         progress("extracting", i, len(file_payloads))
         file_obj = io.BytesIO(content)
+        is_valid, err = _file_processor.validate_file(file_obj, filename)
+        if not is_valid:
+            skip(filename, f"{err}.")
+            continue
         try:
-            is_valid, err = _file_processor.validate_file(file_obj, filename)
-            if not is_valid:
-                logger.warning(f"Skipping {filename}: {err}")
-                continue
             file_obj.seek(0)
             raw_text, candidate_name = _file_processor.process_file(file_obj, filename)
-            if not raw_text or len(raw_text.strip()) < 50:
-                logger.warning(f"Skipping {filename}: extracted text too short")
-                continue
+        except Exception as e:
+            logger.error(f"Failed to process {filename}: {e}")
+            skip(filename, "Couldn't read the file. It may be damaged or password-protected.")
+            continue
+        text = _text_cleaner.prepare_for_embedding(raw_text or "")
+        digest = EmbeddingEngine.text_hash(text)
+        if not raw_text or len(raw_text.strip()) < 50:
+            skip(
+                filename, "Too little text to rank. Scanned PDFs (images of text) aren't supported."
+            )
+        elif len(_WORD.findall(text)) < _MIN_WORDS:
+            skip(filename, "No readable words, only symbols or divider lines.")
+        elif digest in first_with_text:
+            skip(filename, f"Same text as {first_with_text[digest]}, so it was ranked once.")
+        else:
+            first_with_text[digest] = filename
             resumes.append(
                 {
                     "filename": filename,
                     "candidate_name": candidate_name,
                     "raw_text": raw_text,
-                    "text": _text_cleaner.prepare_for_embedding(raw_text),
+                    "text": text,
                 }
             )
-        except Exception as e:
-            logger.error(f"Failed to process {filename}: {e}")
     progress("extracting", len(file_payloads), len(file_payloads))
 
     if not resumes:
-        raise ValueError(
-            "No valid resume text could be extracted. "
-            "Check that the files are readable PDFs, DOCX, or plain text."
-        )
+        reasons = " ".join(f"{s.filename}: {s.reason}" for s in skipped)
+        raise ValueError(f"No valid resume text could be extracted. {reasons}".strip())
 
     # --- 2. Rank ---
     progress("ranking", 0, 1)
@@ -120,6 +142,7 @@ def _run_ranking_sync(
             total_duration_ms=int((time.time() - start) * 1000),
             job_description=job_description,
             candidates=[_to_candidate_result(c) for c in candidates],
+            skipped_files=skipped,
         )
 
     # The ranking is final here; assessments only add notes. Send it now.
@@ -130,9 +153,11 @@ def _run_ranking_sync(
         return response(ranked)
 
     # --- 4. Per candidate: follow GitHub/portfolio links, then assess ---
-    # Pipelined: a candidate's assessment starts as soon as its own links are
-    # fetched, not after everyone's. Enrichment only feeds the LLM, so it's
-    # skipped when summaries come from the template.
+    # Pipelined: a candidate can be assessed as soon as its own links are
+    # fetched, not after everyone's. Each free assessment slot goes to the
+    # best-ranked candidate that's ready, so notes arrive best first rather
+    # than in whatever order the fetches finished. Enrichment only feeds the
+    # LLM, so it's skipped when summaries come from the template.
     use_llm = summarizer.llm_available()
     total = len(ranked)
     progress("assessing", 0, total)
@@ -161,6 +186,17 @@ def _run_ranking_sync(
         if not stopped()
         else {}
     )
+    ready: list[tuple[int, dict]] = []  # heap of (rank, candidate) with links fetched
+    in_flight = 0
+
+    def start_ready() -> None:
+        nonlocal in_flight
+        while ready and in_flight < summarizer.concurrency and not stopped():
+            _, candidate = heapq.heappop(ready)
+            job = summarizer.submit_assessment(candidate, job_description, stop)
+            pending[job] = ("assess", candidate)
+            in_flight += 1
+
     try:
         while pending and not stopped():
             finished, _ = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
@@ -169,10 +205,11 @@ def _run_ranking_sync(
                     break
                 kind, candidate = pending.pop(future)
                 if kind == "enrich":
-                    job = summarizer.submit_assessment(candidate, job_description, stop)
-                    pending[job] = ("assess", candidate)
+                    heapq.heappush(ready, (candidate["rank"], candidate))
                 else:
+                    in_flight -= 1
                     publish(candidate, future.result())
+            start_ready()
     finally:
         for future in pending:
             future.cancel()

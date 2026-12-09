@@ -1,0 +1,42 @@
+Dmitri Kovalenko
+Columbus, OH · dmitri.kovalenko@example.com · (555) 728-3304
+
+Professional Summary
+Supply chain planner with twelve years in demand and supply planning for consumer goods and automotive parts. APICS CSCP. I like turning messy forecasts into plans the warehouse can actually execute.
+
+Experience
+
+Senior Demand Planner — Hearthstone Home Products                     Apr 2021 – Present
+- Own the statistical forecast for 3,200 SKUs sold through big-box retail; forecast error (MAPE) down from 38% to 27%
+- Lead the monthly S&OP demand review with sales, finance and operations leadership
+- Run new-product forecasting for about 150 launches a year, combining analog SKUs with input from sales
+- Partner with key account teams at two national retailers on promotional lift estimates
+- Built Power BI reports on forecast bias and fill rate used by the VP of supply chain
+- Worked with IT on the SAP IBP rollout: user testing, master data cleanup and training for 30 planners
+- Coach two junior planners
+
+Supply Planner — Midwest Axle & Gear                                   Jun 2017 – Mar 2021
+- Planned production for three plants in SAP APO, balancing capacity against customer releases
+- Reduced finished goods inventory by $4.1M while keeping on-time delivery above 96%
+- Ran the weekly expedite meeting with purchasing and logistics
+- Worked with key suppliers on lead-time reductions for castings
+- Led the planning workstream when the company consolidated two warehouses into one
+
+Inventory Analyst — Midwest Axle & Gear                                Jul 2015 – May 2017
+- Cycle counts, safety stock calculations and obsolete inventory reviews
+- Built Access databases and Excel VBA macros to replace manual reorder reports
+- Wrote off $600K of slow-moving stock after a joint review with finance and engineering, freeing two warehouse aisles
+
+Logistics Coordinator — Great Lakes Freight Services                   Aug 2014 – Jun 2015
+- Booked LTL and truckload shipments and tracked carrier performance
+- Resolved delivery exceptions with customers and drivers
+
+Education
+B.S. Supply Chain Management, The Ohio State University, 2014
+APICS Certified Supply Chain Professional (CSCP), 2019
+
+Volunteer
+Treasurer, Columbus youth hockey association (2019 – Present)
+
+Skills
+Demand planning, S&OP, SAP IBP, SAP APO, Power BI, Excel (advanced, VBA), Access, inventory optimisation, supplier management

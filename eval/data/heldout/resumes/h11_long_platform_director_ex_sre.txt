@@ -1,0 +1,39 @@
+Thomas Achterberg
+Amsterdam (remote within EU) · thomas.achterberg@example.com
+
+SUMMARY
+Engineering leader with sixteen years in infrastructure. I currently run a 22-person platform organisation. Before moving into management I spent six years hands-on as an SRE, and before that I was a Linux administrator at a hosting company.
+
+EXPERIENCE
+
+Director of Platform Engineering — Kestrel Travel Tech                     Jan 2023 – Present
+- Lead three teams (developer platform, cloud infrastructure, reliability) through four engineering managers
+- Own a $6M annual cloud budget; led a FinOps program that cut AWS spend by 22%
+- Set reliability targets with product leadership and introduced error budgets for tier-1 services
+- Hiring, career frameworks, quarterly planning and vendor negotiations
+
+Engineering Manager, Infrastructure — Kestrel Travel Tech                   Mar 2020 – Dec 2022
+- Managed eight SREs and platform engineers during the move from data-centre VMs to EKS
+- Ran the incident management program and the weekly postmortem review; still reviewed Terraform and Helm changes
+- Introduced quarterly game days and an on-call health survey
+
+Site Reliability Engineer, later Senior SRE — Bluehaven (e-signature SaaS)   Apr 2014 – Feb 2020
+- Built and ran the company's first Kubernetes clusters on AWS (kops, later EKS) and migrated 40 services onto them in 2016–2017
+- Wrote and maintained Terraform for VPCs, IAM, RDS and EKS across three regions
+- Set up Prometheus, Alertmanager and Grafana to replace Nagios, and defined the first SLOs with service owners
+- Built CI/CD in Jenkins and later GitLab CI, with Helm charts for every service
+- Primary on-call one week in five; incident commander for major outages, including a multi-hour DNS failure in 2018
+- Python and Bash automation for capacity reports, certificate renewals and instance rotation
+
+Linux Systems Administrator — Rijnmond Hosting                              Aug 2010 – Mar 2014
+- Managed about 600 Linux servers (CentOS, Debian) with Puppet
+- BGP and VLAN changes with the network team; backups, patching and 24/7 on-call for shared hosting customers
+
+EDUCATION
+BSc Computer Science, Hogeschool Rotterdam, 2010
+
+CERTIFICATIONS
+Certified Kubernetes Administrator (2018, lapsed); AWS Certified SysOps Administrator – Associate (2017)
+
+SKILLS
+Engineering leadership, budgeting, incident management, AWS, Kubernetes, Terraform, Helm, Prometheus, Grafana, Linux, networking, Python, Bash, Puppet

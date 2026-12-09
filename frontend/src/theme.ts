@@ -28,6 +28,7 @@ export function pad2(n: number): string {
 
 const PROVIDER_LABEL: Record<string, string> = {
   ollama: 'Local AI',
+  local: 'Local AI',
   groq: 'Groq',
   cerebras: 'Cerebras',
   openai: 'OpenAI',
@@ -41,7 +42,7 @@ export function describeModel(summaryModel: string | null | undefined) {
   return {
     provider: PROVIDER_LABEL[provider] ?? provider,
     model: slash === -1 ? '' : summaryModel.slice(slash + 1),
-    hosted: provider !== 'ollama',
+    hosted: provider !== 'ollama' && provider !== 'local',
   }
 }
 

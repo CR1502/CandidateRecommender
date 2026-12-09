@@ -8,6 +8,7 @@ with the graded labels in eval/data/qrels.json.
     uv run python eval/run_eval.py
     EMBEDDING_MODEL=BAAI/bge-base-en-v1.5 uv run python eval/run_eval.py
     uv run python eval/run_eval.py --json results.json --min-ndcg 0.8
+    uv run python eval/run_eval.py --data eval/data/heldout   # held-out resumes
 
 Metrics
   NDCG@5 / NDCG@10  graded ranking quality (gain 2^grade - 1), 1.0 is perfect
@@ -18,8 +19,8 @@ Metrics
 Calibration looks at the absolute scores, which NDCG ignores: the mean score
 per grade, and how many grade-0 pairs land in a "Good" tier or better.
 
-The dataset is small and synthetic (29 resumes x 6 jobs), so treat it as a
-regression check, not a benchmark. Differences of a few hundredths are noise.
+The dataset is small and synthetic (29 resumes x 6 jobs, plus 18 held-out
+resumes in eval/data/heldout), so treat it as a regression check, not a benchmark. Differences of a few hundredths are noise.
 """
 
 from __future__ import annotations
@@ -42,21 +43,33 @@ DATA = Path(__file__).parent / "data"
 GOOD_TIER_PCT = 50  # "Good Candidate" or better
 
 
-def load_dataset() -> tuple[dict[str, str], dict[str, str], dict[str, dict[str, int]]]:
+def load_dataset(
+    dirs: list[Path] | None = None,
+) -> tuple[dict[str, str], dict[str, str], dict[str, dict[str, int]]]:
+    """Jobs always come from eval/data/jobs. Each dir adds its resumes/ and qrels.json."""
     jobs = {p.stem: p.read_text() for p in sorted((DATA / "jobs").glob("*.txt"))}
-    resumes = {p.stem: p.read_text() for p in sorted((DATA / "resumes").glob("*.txt"))}
-    qrels = {
-        k: v
-        for k, v in json.loads((DATA / "qrels.json").read_text()).items()
-        if not k.startswith("_")
-    }
-
-    for job, labels in qrels.items():
-        if job not in jobs:
-            sys.exit(f"qrels.json names unknown job {job!r}")
-        unknown = set(labels) - set(resumes)
-        if unknown:
-            sys.exit(f"qrels.json names unknown resumes for {job!r}: {sorted(unknown)}")
+    resumes: dict[str, str] = {}
+    qrels: dict[str, dict[str, int]] = {}
+    for d in dirs or [DATA]:
+        found = {p.stem: p.read_text() for p in sorted((d / "resumes").glob("*.txt"))}
+        if not found:
+            sys.exit(f"no resumes in {d / 'resumes'}")
+        clash = set(found) & set(resumes)
+        if clash:
+            sys.exit(f"resume names repeat across data dirs: {sorted(clash)}")
+        resumes.update(found)
+        for job, labels in json.loads((d / "qrels.json").read_text()).items():
+            if job.startswith("_"):
+                continue
+            if job not in jobs:
+                sys.exit(f"{d / 'qrels.json'} names unknown job {job!r}")
+            unknown = set(labels) - set(found)
+            if unknown:
+                sys.exit(f"{d / 'qrels.json'} names unknown resumes for {job!r}: {sorted(unknown)}")
+            qrels.setdefault(job, {}).update(labels)
+    unlabelled = sorted(job for job in jobs if not any(qrels.get(job, {}).values()))
+    if unlabelled:
+        sys.exit(f"no resume is graded above 0 for {unlabelled}")
     return jobs, resumes, qrels
 
 
@@ -69,8 +82,8 @@ def ndcg_at(ranked_grades: list[int], all_grades: list[int], k: int) -> float:
     return dcg(ranked_grades[:k]) / ideal if ideal else 0.0
 
 
-def evaluate(engine: EmbeddingEngine) -> dict:
-    jobs, resumes, qrels = load_dataset()
+def evaluate(engine: EmbeddingEngine, dirs: list[Path] | None = None) -> dict:
+    jobs, resumes, qrels = load_dataset(dirs)
     cleaner = TextCleaner()
 
     # Same preparation as api/services/pipeline.py
@@ -125,16 +138,24 @@ def evaluate(engine: EmbeddingEngine) -> dict:
         "summary": summary,
         "per_job": per_job,
         "calibration": calibration,
-        "trap_ranks": {
-            "keyword_stuffer": min(
-                m["ranks"]["r24_keyword_stuffer_retail"]
-                for job, m in per_job.items()
-                if job != "marketing_manager"
-            ),
-            "late_skills": per_job["backend_python"]["ranks"]["r25_long_manager_skills_at_end"],
-        },
+        "trap_ranks": trap_ranks(per_job),
         "seconds": round(elapsed, 2),
     }
+
+
+TRAPS = {"stuffer": "r24_keyword_stuffer_retail", "late": "r25_long_manager_skills_at_end"}
+
+
+def trap_ranks(per_job: dict) -> dict:
+    """Ranks of the two trap resumes, when they are in the pool."""
+    ranks = {}
+    if all(TRAPS["stuffer"] in m["ranks"] for m in per_job.values()):
+        ranks["keyword_stuffer"] = min(
+            m["ranks"][TRAPS["stuffer"]] for job, m in per_job.items() if job != "marketing_manager"
+        )
+    if TRAPS["late"] in per_job.get("backend_python", {}).get("ranks", {}):
+        ranks["late_skills"] = per_job["backend_python"]["ranks"][TRAPS["late"]]
+    return ranks
 
 
 def print_report(result: dict) -> None:
@@ -172,16 +193,25 @@ def print_report(result: dict) -> None:
             print(f"    g{grade}  {pct:5.1f}  {rid}")
 
     traps = result["trap_ranks"]
-    print("\nTrap checks")
-    print(
-        f"  keyword-stuffed retail resume, best tech rank: {traps['keyword_stuffer']} (target > 5)"
-    )
-    print(f"  long resume with late skills, backend rank: {traps['late_skills']} (target <= 2)")
+    if traps:
+        print("\nTrap checks")
+    if "keyword_stuffer" in traps:
+        print(
+            f"  keyword-stuffed retail resume, best tech rank: {traps['keyword_stuffer']} (target > 5)"
+        )
+    if "late_skills" in traps:
+        print(f"  long resume with late skills, backend rank: {traps['late_skills']} (target <= 2)")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--data",
+        type=Path,
+        action="append",
+        help="folder with resumes/ and qrels.json (default eval/data); repeat to pool folders",
     )
     parser.add_argument("--json", type=Path, help="also write full results to this file")
     parser.add_argument(
@@ -196,7 +226,7 @@ def main() -> None:
     logger.add(sys.stderr, level="WARNING")
 
     engine = EmbeddingEngine.from_settings(get_settings())
-    result = evaluate(engine)
+    result = evaluate(engine, args.data)
     print_report(result)
 
     if args.json:
@@ -209,9 +239,11 @@ def main() -> None:
             if metrics["ndcg@5"] < 0.80:
                 failures.append(f"{job} NDCG@5 {metrics['ndcg@5']:.3f} < 0.80")
         # Keep the current baseline while the report tracks the higher targets.
-        if result["trap_ranks"]["keyword_stuffer"] < 5:
+        # Trap ranks are baselines for the default 29 resumes; a bigger pool moves them.
+        traps = result["trap_ranks"] if args.data is None else {}
+        if traps.get("keyword_stuffer", 99) < 5:
             failures.append("keyword-stuffed resume moved above rank 5")
-        if result["trap_ranks"]["late_skills"] > 3:
+        if traps.get("late_skills", 0) > 3:
             failures.append("long resume with late skills fell below rank 3")
     if failures:
         sys.exit("\nFAIL:\n" + "\n".join(failures))

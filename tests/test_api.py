@@ -96,6 +96,30 @@ def test_rank_reports_all_processed_files_not_just_top_k(client):
     assert "Python" in body["candidates"][0]["matching_skills"]
 
 
+def test_rank_skips_unrankable_files_with_a_reason_for_each(client):
+    readable = _resume("Jane Doe", "Python and Docker, 6 years.")
+    files = [
+        ("files", ("jane.txt", readable, "text/plain")),
+        ("files", ("divider.txt", ("=" * 40 + "\n").encode() * 5, "text/plain")),
+        ("files", ("dashes.txt", ("-" * 40 + "\n").encode() * 5, "text/plain")),
+        ("files", ("jane_copy.txt", readable, "text/plain")),
+        ("files", ("short.txt", b"too short", "text/plain")),
+        ("files", ("blank.txt", b"", "text/plain")),
+    ]
+    resp = client.post("/api/rank", data={"job_description": JOB}, files=files)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [c["filename"] for c in body["candidates"]] == ["jane.txt"]
+    assert body["total_processed"] == 1
+    reasons = {f["filename"]: f["reason"] for f in body["skipped_files"]}
+    assert set(reasons) == {"divider.txt", "dashes.txt", "jane_copy.txt", "short.txt", "blank.txt"}
+    assert "divider" in reasons["divider.txt"] and "divider" in reasons["dashes.txt"]
+    assert "jane.txt" in reasons["jane_copy.txt"]
+    assert "Scanned" in reasons["short.txt"]
+    assert "empty" in reasons["blank.txt"]
+
+
 def test_rank_rejects_unsupported_extension(client):
     files = [("files", ("resume.exe", b"binary", "application/octet-stream"))]
     resp = client.post("/api/rank", data={"job_description": JOB}, files=files)
@@ -106,7 +130,8 @@ def test_rank_with_only_unreadable_files_returns_422_detail(client):
     files = [("files", ("empty.txt", b"too short", "text/plain"))]
     resp = client.post("/api/rank", data={"job_description": JOB}, files=files)
     assert resp.status_code == 422
-    assert "No valid resume text" in resp.json()["detail"]
+    detail = resp.json()["detail"]
+    assert "No valid resume text" in detail and "empty.txt: Too little text" in detail
 
 
 def test_extract(client):
@@ -293,6 +318,50 @@ def test_stopping_the_pipeline_skips_assessments_not_yet_started():
         _run_ranking_sync(JOB, payloads, _engine(), summarizer, top_k=5, stop=stop)
     summarizer.close()
     assert len(fake.calls) == 1
+
+
+def test_free_assessment_slots_go_to_the_best_ready_candidate():
+    # The top candidate's links finish last. The first candidate ready takes the
+    # idle slot; once everyone is ready, the best-ranked waiting goes next.
+    fake = FakeLLM(replies=[_cited_reply()] * 5)
+    summarizer = CandidateSummarizer(client=fake, concurrency=1)
+    generate = fake.generate_json
+    first_call_started = threading.Event()
+    all_enriched = threading.Event()
+    enriched = []
+    lock = threading.Lock()
+
+    def first_call_waits_for_everyone(*args, **kwargs):
+        if not fake.calls:
+            first_call_started.set()
+            all_enriched.wait(5)
+            time.sleep(0.05)  # let the pipeline queue the last candidates
+        return generate(*args, **kwargs)
+
+    def enrich_top_candidate_last(candidate):
+        if candidate["rank"] == 1:
+            first_call_started.wait(5)
+        with lock:
+            enriched.append(candidate["rank"])
+            if len(enriched) == 5:
+                all_enriched.set()
+
+    payloads = [
+        (f"c{i}.txt", _resume(f"Person {i}", "Python and Docker, 6 years.")) for i in range(5)
+    ]
+    order = []
+    with (
+        patch("candidate_recommender.api.services.pipeline._enrich", enrich_top_candidate_last),
+        patch.object(fake, "generate_json", side_effect=first_call_waits_for_everyone),
+    ):
+        _run_ranking_sync(
+            JOB, payloads, _engine(), summarizer, top_k=5,
+            on_assessed=lambda update: order.append(update.rank),
+        )  # fmt: skip
+    summarizer.close()
+    assert sorted(order) == [1, 2, 3, 4, 5]
+    assert order[0] != 1  # the idle slot didn't wait for the top candidate's links
+    assert order[1:] == sorted(order[1:])  # then best first, not fetch-finish order
 
 
 def test_two_rankings_share_one_assessment_slot():

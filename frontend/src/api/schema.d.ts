@@ -255,6 +255,21 @@ export interface components {
             job_description: string;
             /** Candidates */
             candidates: components["schemas"]["CandidateResult"][];
+            /**
+             * Skipped Files
+             * @default []
+             */
+            skipped_files: components["schemas"]["SkippedFile"][];
+        };
+        /**
+         * SkippedFile
+         * @description An upload that wasn't ranked, and why.
+         */
+        SkippedFile: {
+            /** Filename */
+            filename: string;
+            /** Reason */
+            reason: string;
         };
         /** ValidationError */
         ValidationError: {

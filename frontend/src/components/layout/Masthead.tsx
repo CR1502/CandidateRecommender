@@ -44,13 +44,13 @@ function ServiceStatus() {
   if (health.isError) {
     dot = 'var(--cat-not)'
     text = 'API offline'
-    title = 'Start the backend with `make api`.'
+    title = 'Start the app with `make start`.'
   } else if (health.data?.llm_available) {
     const { llm_provider: provider, llm_model: model } = health.data
     dot = 'var(--cat-perfect)'
-    if (provider === 'ollama') {
+    if (provider === 'ollama' || provider === 'local') {
       text = `AI on · ${model}`
-      title = 'Each candidate gets a written assessment from the local model.'
+      title = 'Each candidate gets a written assessment from the model on this machine.'
     } else {
       text = `AI on · ${providerLabel(provider)}`
       title = `Assessments by ${model} on ${providerLabel(provider)}. Resume text, with personal details removed, is sent to ${providerLabel(provider)}.`
@@ -62,6 +62,8 @@ function ServiceStatus() {
     title =
       provider === 'ollama'
         ? `Ollama or ${model} isn't available, so summaries come from a template.`
+        : provider === 'local'
+        ? `The local model server or ${model} isn't available, so summaries come from a template.`
         : `${providerLabel(provider)} isn't reachable (check the API key), so summaries come from a template.`
   }
 

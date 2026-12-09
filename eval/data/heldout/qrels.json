@@ -1,0 +1,36 @@
+{
+  "_scale": "3 = would interview, 2 = plausible with gaps, 1 = related but weak, 0 = not relevant (default for unlisted resumes)",
+  "backend_python": {
+    "h01_payments_ledger_backend": 3,
+    "h14_mid_fastapi_logistics": 2,
+    "h02_sre_multiregion_saas": 1,
+    "h03_nlp_llm_support_ml": 1,
+    "h04_long_streaming_data_platform": 1,
+    "h08_rails_billing_staff": 1,
+    "h13_long_agency_lead_react_middle": 1
+  },
+  "data_engineer": {
+    "h04_long_streaming_data_platform": 3,
+    "h09_long_auditor_to_data_engineer": 2
+  },
+  "devops_sre": {
+    "h02_sre_multiregion_saas": 3,
+    "h11_long_platform_director_ex_sre": 2,
+    "h01_payments_ledger_backend": 1
+  },
+  "frontend_react": {
+    "h06_react_design_system_lead": 3,
+    "h07_vue_nuxt_frontend": 2,
+    "h13_long_agency_lead_react_middle": 2
+  },
+  "marketing_manager": {
+    "h05_long_dtc_beauty_growth": 3,
+    "h15_long_journalist_to_growth": 2,
+    "h17_fmcg_brand_manager": 1
+  },
+  "ml_engineer": {
+    "h03_nlp_llm_support_ml": 3,
+    "h10_long_ai_pm_former_nlp_engineer": 2,
+    "h12_vision_mle_moving_to_text": 2
+  }
+}
