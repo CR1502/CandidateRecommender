@@ -1,7 +1,7 @@
 """
-Candidate fit assessments via an LLM (local Ollama, or a hosted API such as
-Groq or Cerebras; see llm.py), with a deterministic template fallback when no
-LLM is available.
+Candidate fit assessments via an LLM (local Ollama by default, or any
+OpenAI-compatible model or API you configure; see llm.py), with a
+deterministic template fallback when no LLM is available.
 
 One structured call per candidate returns a summary, strengths, gaps,
 matching skills, and a hiring recommendation. Before the resume reaches the
@@ -16,7 +16,9 @@ Setup:
 Any Ollama model works via OLLAMA_MODEL, including GGUF builds straight from
 Hugging Face (e.g. hf.co/google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0).
 
-Hosted: LLM_PROVIDER=groq and GROQ_API_KEY=... (or cerebras / openai).
+Your own model or key: LLM_PROVIDER=openai with LLM_BASE_URL and LLM_MODEL
+(and LLM_API_KEY for a hosted API), or LLM_PROVIDER=groq with GROQ_API_KEY.
+See README "Use your own model or API key".
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from .experience import candidate_years
 from .llm import LLMClient, LLMError, OllamaClient, check_cancelled, make_llm_client
-from .redact import neutralise_tags, redact_pii
+from .redact import header_name, neutralise_tags, redact_pii
 from .text_cleaner import TextCleaner
 
 _text_cleaner = TextCleaner()
@@ -290,6 +292,8 @@ class CandidateSummarizer:
     def extract_skills(self, text: str) -> list[str]:
         """Skills in a resume, via the LLM when available (canonicalised), else the registry."""
         if self.llm_available():
+            if self.redact:  # the same privacy rule as assessments
+                text = redact_pii(text)
             prompt = (
                 "List every technical skill in the text inside <resume> tags: programming "
                 "languages, frameworks, libraries, databases, cloud services, DevOps tools, ML "
@@ -326,8 +330,10 @@ class CandidateSummarizer:
         resume = resume_text[:_MAX_RESUME_CHARS]
         profile = enriched_context[:_MAX_PROFILE_CHARS]
         if self.redact:
-            resume = redact_pii(resume, extra=redact_extra)
-            profile = redact_pii(profile, extra=redact_extra)
+            # Profile pages don't start with the candidate's name; use the resume's
+            name = header_name(resume_text)
+            resume = redact_pii(resume, extra=redact_extra, name=name)
+            profile = redact_pii(profile, extra=redact_extra, name=name)
         job = neutralise_tags(job_description[:_MAX_JOB_CHARS], _DATA_TAGS)
         resume = neutralise_tags(resume, _DATA_TAGS)
         profile = neutralise_tags(profile, _DATA_TAGS)

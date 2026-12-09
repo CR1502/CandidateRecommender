@@ -159,7 +159,7 @@ export function CandidateCard({ candidate: c, stampDelay = 0, assessing = false 
 function sourceNote(c: Candidate): string {
   const model = describeModel(c.summary_model)
   if (c.summary_source !== 'llm' || !model) {
-    return 'Template summary. Turn on an LLM (Ollama, or a hosted provider) for a written assessment.'
+    return 'Template summary. Start Ollama, or set up your own model or API key, for a written assessment.'
   }
   const who = model.hosted
     ? `${model.model || 'an AI model'} on ${model.provider}`

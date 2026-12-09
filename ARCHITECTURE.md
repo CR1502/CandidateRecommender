@@ -5,7 +5,7 @@
 | Layer | Technology | Why |
 |-------|-----------|-----|
 | Backend API | FastAPI | Async, typed, auto-generates OpenAPI docs |
-| ML Core | sentence-transformers (ranking) + an LLM for assessments: Ollama locally, or a hosted OpenAI-compatible API (Groq, Cerebras) | Local by default; hosted when deployed, for speed |
+| ML Core | sentence-transformers (ranking) + an LLM for assessments: Ollama by default, or any OpenAI-compatible server or API you configure | Local by default: free, private, no API tokens |
 | Frontend | React 19 + Vite | Fast dev loop, good ecosystem |
 | Charts | SVG/CSS components | Readable at a glance; no WebGL, small bundle |
 | Styling | Tailwind CSS | Utility-first styling |
@@ -36,7 +36,7 @@ CandidateRecommender/
 │       ├── embeddings.py
 │       ├── experience.py
 │       ├── enricher.py
-│       ├── llm.py                  ← LLM clients: Ollama + hosted OpenAI-compatible (structured JSON, rate limits, cache)
+│       ├── llm.py                  ← LLM clients: Ollama + OpenAI-compatible (structured JSON, rate limits, cache)
 │       ├── redact.py               ← strips personal details before the LLM
 │       ├── summarizer.py
 │       ├── text_cleaner.py
@@ -124,14 +124,23 @@ top_k:           int             (optional, 1–50; defaults to TOP_CANDIDATES_C
         "website": null
       }
     }
+  ],
+  "skipped_files": [                  // uploads that weren't ranked, with the reason
+    { "filename": "scan.pdf", "reason": "Too little text to rank. Scanned PDFs (images of text) aren't supported." },
+    { "filename": "alice_v2.pdf", "reason": "Same text as alice_johnson.pdf, so it was ranked once." }
   ]
 }
 ```
+
+`total_processed` counts the resumes that were ranked, after skipped files and duplicates.
 
 **Error responses**
 ```json
 // 422 — validation error (empty JD, no files, bad file type)
 { "detail": "Job description must be at least 50 characters." }
+
+// 422 — no file could be ranked; each file's reason is appended
+{ "detail": "No valid resume text could be extracted. scan.pdf: Too little text to rank. ..." }
 
 // 413 — more files than MAX_FILES_PER_UPLOAD (default 20)
 { "detail": "Too many files: 25. Maximum is 20." }
@@ -159,7 +168,7 @@ data: { ...RankResponse... }        // final order and scores; every summary_sou
 event: assessment
 data: {"rank": 2, "fit_summary": "...", "strengths": [...], "gaps": [...],
        "recommendation": "Yes", "summary_source": "llm",
-       "summary_model": "groq/openai/gpt-oss-20b", "matching_skills": [...],
+       "summary_model": "ollama/gemma4:12b", "matching_skills": [...],
        "evidence": [...]}                                 // one per candidate, in finish order
 
 event: result
@@ -169,7 +178,7 @@ event: error
 data: {"detail": "No valid resume text could be extracted..."}   // last event on failure
 ```
 
-Validation errors (415, 413, 422) are returned as normal HTTP responses before the stream starts. The frontend reads the stream with `fetch`, since `EventSource` only supports GET. Idle streams send a keep-alive comment every 15 seconds. A disconnect cancels queued assessments and interrupts rate-limit and retry waits. HTTP calls already sent can run until the provider responds or times out.
+Validation errors (415, 413, 422) are returned as normal HTTP responses before the stream starts. The frontend reads the stream with `fetch`, since `EventSource` only supports GET. Idle streams send a keep-alive comment every 15 seconds. A disconnect cancels queued assessments and interrupts rate-limit and retry waits. A call already sent to the model runs until it finishes or times out.
 
 ---
 
@@ -203,9 +212,10 @@ file: File
   "status": "ok",
   "embedding_model": "BAAI/bge-small-en-v1.5",
   "embedding_device": "cpu",
-  "ollama_available": true,
-  "ollama_model": "llama3.2",
-  "summary_mode": "ollama"   // or "template"
+  "llm_provider": "ollama",  // "local" for an OpenAI-compatible server on this machine; else the hosted provider
+  "llm_model": "gemma4:12b",
+  "llm_available": true,
+  "summary_mode": "llm"      // or "template"
 }
 ```
 
@@ -305,7 +315,8 @@ The UI is styled as a recruiter's dossier: warm paper, ink, and one vermilion ac
 - **RecommendationBadge.** The LLM's recommendation drawn as a rubber stamp labelled "AI verdict", and titled as a starting point for a human reviewer. Stamps land in rank order when results load.
 - **RankProgressBar.** Reading and scoring, as a checklist, on the Home page. Once the ranking arrives the results page takes over, with a live "Writing assessments n / 10" bar and a Stop button.
 - **Pending cards.** Until its assessment arrives, a card shows "Writing notes…" in place of the stamp and a placeholder where the summary will be; scores and contact details are available straight away.
-- **Masthead status.** Polls `/api/health` every 30s and shows whether the API is up and AI assessments are on, and which provider writes them (hovering explains that hosted providers receive redacted resume text).
+- **Masthead status.** Polls `/api/health` every 30s and shows whether the API is up and AI assessments are on, and which model writes them. For a hosted API, hovering explains that redacted resume text is sent to it.
+- **Skipped files.** Uploads that weren't ranked (scanned, empty, unreadable, or duplicates) are listed under the report header with the reason for each.
 - **Motion.** Framer Motion, wrapped in `MotionConfig reducedMotion="user"` so the OS "reduce motion" setting is respected.
 
 ---
@@ -341,7 +352,10 @@ Ranking stays deterministic, fast, and measured by `eval/run_eval.py`. The LLM e
 This is a reading tool: people scan names, scores and notes. WebGL charts were slower to read than a number and a bar, cost about 870KB of JavaScript, and per-card canvases hit the browser's limit on WebGL contexts. Plain SVG and CSS do the job.
 
 **CORS**
-FastAPI will be configured to allow `http://localhost:5173` (Vite dev server) in development. In production, the frontend is built and served as static files from FastAPI itself — no separate CORS needed.
+FastAPI allows `http://localhost:5173` (the Vite dev server) in development. `make start` builds the frontend and serves it from FastAPI itself, so no separate CORS is needed.
+
+**Why local only?**
+It's a personal project, and keeping it on one Mac makes it free and private: no hosting, no API tokens, and by default resumes never leave the machine. Someone who clones it can opt into their own model server or API key through `.env`. The server listens on `127.0.0.1` only. There's no login or rate limiting, so it must not be exposed to a network as it stands.
 
 ---
 
@@ -358,8 +372,8 @@ npm ci
 npm run dev          # Vite serves on http://localhost:5173, proxying /api to :8000
 
 # Terminal 3 — LLM (optional, for real summaries)
-ollama serve
-ollama pull llama3.2
+brew services start ollama
+ollama pull gemma4:12b
 ```
 
-Production: `npm run build` outputs `frontend/dist/`, which FastAPI serves as static files (with a fallback to `index.html` for client routes like `/results`). `docker compose up --build` does all of this in one container, with Ollama alongside.
+Everyday use: `make start` runs `npm run build`, which outputs `frontend/dist/`, then serves it from FastAPI on http://127.0.0.1:8000 (with a fallback to `index.html` for client routes like `/results`).

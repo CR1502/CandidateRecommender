@@ -44,7 +44,7 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/candidate_recommender"]
 
-# CPU-only PyTorch on Linux (Docker, CI): the default PyPI wheel bundles CUDA
+# CPU-only PyTorch on Linux (CI): the default PyPI wheel bundles CUDA
 # and is several GB. macOS/Windows use PyPI as normal.
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]

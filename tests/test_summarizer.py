@@ -107,6 +107,16 @@ class TestLLMAssessment:
             assert secret not in prompt
         assert "[CANDIDATE]" in prompt and "Kubernetes" in prompt
 
+    def test_profile_pages_are_redacted_with_the_resume_name(self):
+        summarizer, fake = summarizer_with(llm_reply())
+        profile = "Portfolio of Jane Doe. Jane writes about Kubernetes. Mail jane.doe@example.com"
+        summarizer.assess(JOB, RESUME, 0.8, enriched_context=profile)
+        prompt = fake.calls[0]["prompt"]
+        profile_block = prompt[prompt.index("<online_profile>") :]
+        for secret in ("Jane", "Doe", "jane.doe@example.com"):
+            assert secret not in profile_block
+        assert "Kubernetes" in profile_block
+
     def test_redaction_can_be_disabled(self):
         fake = FakeLLM(replies=[llm_reply()])
         CandidateSummarizer(client=fake, redact=False).assess(JOB, RESUME, 0.8)
@@ -204,6 +214,14 @@ class TestExtractSkills:
     def test_llm_skills_are_canonicalised(self):
         summarizer, _ = summarizer_with({"skills": ["React.js", "Postgres", "Figma", "react"]})
         assert summarizer.extract_skills("...") == ["React", "PostgreSQL", "Figma"]
+
+    def test_resume_is_redacted_before_the_model_sees_it(self):
+        summarizer, fake = summarizer_with({"skills": ["Python"]})
+        summarizer.extract_skills(RESUME)
+        prompt = fake.calls[0]["prompt"]
+        for secret in ("Jane", "Doe", "jane.doe@example.com", "555", "example.com/jane"):
+            assert secret not in prompt
+        assert "Kubernetes" in prompt
 
     def test_falls_back_to_registry(self, offline_llm):
         skills = CandidateSummarizer(client=offline_llm).extract_skills("Python and Docker")

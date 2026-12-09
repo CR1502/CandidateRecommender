@@ -58,13 +58,15 @@ def header_name(text: str) -> str | None:
     return None
 
 
-def redact_pii(text: str, extra: Iterable[str | None] = ()) -> str:
+def redact_pii(text: str, extra: Iterable[str | None] = (), name: str | None = None) -> str:
     """
     Replace the candidate's name (every part of it, anywhere), emails, phone
     numbers, profile/web links, and any `extra` strings (e.g. a location from
-    the contact details) with placeholders.
+    the contact details) with placeholders. `name` defaults to the text's
+    first line; pass the resume's name for text that doesn't start with it,
+    such as a portfolio page.
     """
-    name = header_name(text)
+    name = name or header_name(text)
     text = _EMAIL.sub("[EMAIL]", text)
     text = _URL.sub("[LINK]", text)
     text = _PHONE.sub("[PHONE]", text)

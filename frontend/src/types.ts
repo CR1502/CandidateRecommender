@@ -10,6 +10,7 @@ export type Candidate = Schemas['CandidateResult']
 export type ContactInfo = Schemas['ContactInfo']
 export type RankResponse = Schemas['RankResponse']
 export type HealthResponse = Schemas['HealthResponse']
+export type SkippedFile = Schemas['SkippedFile']
 export type Recommendation = NonNullable<Candidate['recommendation']>
 
 // Server-Sent Events from POST /api/rank/stream (not described by OpenAPI).

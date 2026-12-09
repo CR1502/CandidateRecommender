@@ -56,11 +56,19 @@ class AssessmentUpdate(BaseModel):
     evidence: list[str] = []
 
 
+class SkippedFile(BaseModel):
+    """An upload that wasn't ranked, and why."""
+
+    filename: str
+    reason: str
+
+
 class RankResponse(BaseModel):
-    total_processed: int
+    total_processed: int  # resumes ranked, after skipped files and duplicates
     total_duration_ms: int
     job_description: str
     candidates: list[CandidateResult]
+    skipped_files: list[SkippedFile] = []
 
 
 class ExtractResponse(BaseModel):
@@ -73,7 +81,10 @@ class HealthResponse(BaseModel):
     status: str
     embedding_model: str
     embedding_device: str
-    llm_provider: str  # "ollama" | "groq" | "cerebras" | "openai"
+    # "ollama", "local" (an OpenAI-compatible server on this machine), or the
+    # hosted API used with your own key: "groq", "cerebras", "openai", or a
+    # custom endpoint's host such as "openrouter.ai"
+    llm_provider: str
     llm_model: str
     llm_available: bool
     summary_mode: Literal["llm", "template"]

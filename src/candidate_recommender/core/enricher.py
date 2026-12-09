@@ -164,13 +164,10 @@ def fetch_github_info(username: str) -> str:
         )
         repos = rr.json() if rr.status_code == 200 and isinstance(rr.json(), list) else []
 
-        lines: list[str] = [f"[GitHub: @{username}]"]
-        for field, label in [
-            ("name", "Name"),
-            ("bio", "Bio"),
-            ("company", "Company"),
-            ("location", "Location"),
-        ]:
+        # Name, username and location are left out: they identify the
+        # candidate and say nothing about fit.
+        lines: list[str] = ["[GitHub profile]"]
+        for field, label in [("bio", "Bio"), ("company", "Company")]:
             if profile.get(field):
                 lines.append(f"{label}: {profile[field]}")
         lines.append(

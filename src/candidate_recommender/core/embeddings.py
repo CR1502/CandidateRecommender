@@ -244,15 +244,21 @@ class EmbeddingEngine:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _text_hash(text: str) -> str:
+    def text_hash(text: str) -> str:
         return hashlib.md5(text.strip().encode()).hexdigest()
 
     def _deduplicate(self, resumes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Remove duplicate resumes (same content hash). Keeps first occurrence."""
+        """
+        Remove duplicate resumes (same content hash), keeping the first, and
+        resumes with no text, whose empty chunks would misalign the scores.
+        """
         seen: set = set()
         unique = []
         for r in resumes:
-            h = self._text_hash(r.get("text", ""))
+            if not r.get("text", "").strip():
+                logger.warning(f"Resume with no text removed: {r.get('filename', '?')}")
+                continue
+            h = self.text_hash(r["text"])
             if h in seen:
                 logger.warning(f"Duplicate resume detected and removed: {r.get('filename', '?')}")
             else:
@@ -288,6 +294,8 @@ class EmbeddingEngine:
             raise ValueError("No resumes provided")
 
         resumes = self._deduplicate(resumes)
+        if not resumes:
+            raise ValueError("No resumes with text to rank")
 
         # Encode job description with query prefix
         logger.info("Encoding job description")

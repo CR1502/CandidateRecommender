@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -27,6 +28,7 @@ from candidate_recommender.api.schemas.responses import (
     ContactInfo,
     ExtractResponse,
     RankResponse,
+    SkippedFile,
 )
 from candidate_recommender.config import get_settings
 from candidate_recommender.core.embeddings import EmbeddingEngine
@@ -39,6 +41,9 @@ _settings = get_settings()
 _file_processor = FileProcessor(max_file_size_mb=_settings.max_file_size_mb)
 _text_cleaner = TextCleaner()
 _HEARTBEAT_SECONDS = 15
+# A file needs a few real words to rank; divider-only text cleans to nothing.
+_WORD = re.compile(r"[^\W\d_]{2,}")
+_MIN_WORDS = 5
 
 # progress(stage, done, total). Stages, in order: extracting, ranking,
 # assessing (which includes following each candidate's GitHub/portfolio links).
@@ -67,38 +72,54 @@ def _run_ranking_sync(
     """`stop`, once set (the client went away), cancels assessments not yet started."""
     start = time.time()
 
-    # --- 1. Extract text ---
+    # --- 1. Extract text; every file is ranked or skipped with a reason ---
     resumes: list[dict] = []
+    skipped: list[SkippedFile] = []
+    first_with_text: dict[str, str] = {}  # cleaned-text hash -> first filename
+
+    def skip(filename: str, reason: str) -> None:
+        logger.warning(f"Skipping {filename}: {reason}")
+        skipped.append(SkippedFile(filename=filename, reason=reason))
+
     for i, (filename, content) in enumerate(file_payloads):
         progress("extracting", i, len(file_payloads))
         file_obj = io.BytesIO(content)
+        is_valid, err = _file_processor.validate_file(file_obj, filename)
+        if not is_valid:
+            skip(filename, f"{err}.")
+            continue
         try:
-            is_valid, err = _file_processor.validate_file(file_obj, filename)
-            if not is_valid:
-                logger.warning(f"Skipping {filename}: {err}")
-                continue
             file_obj.seek(0)
             raw_text, candidate_name = _file_processor.process_file(file_obj, filename)
-            if not raw_text or len(raw_text.strip()) < 50:
-                logger.warning(f"Skipping {filename}: extracted text too short")
-                continue
+        except Exception as e:
+            logger.error(f"Failed to process {filename}: {e}")
+            skip(filename, "Couldn't read the file. It may be damaged or password-protected.")
+            continue
+        text = _text_cleaner.prepare_for_embedding(raw_text or "")
+        digest = EmbeddingEngine.text_hash(text)
+        if not raw_text or len(raw_text.strip()) < 50:
+            skip(
+                filename, "Too little text to rank. Scanned PDFs (images of text) aren't supported."
+            )
+        elif len(_WORD.findall(text)) < _MIN_WORDS:
+            skip(filename, "No readable words, only symbols or divider lines.")
+        elif digest in first_with_text:
+            skip(filename, f"Same text as {first_with_text[digest]}, so it was ranked once.")
+        else:
+            first_with_text[digest] = filename
             resumes.append(
                 {
                     "filename": filename,
                     "candidate_name": candidate_name,
                     "raw_text": raw_text,
-                    "text": _text_cleaner.prepare_for_embedding(raw_text),
+                    "text": text,
                 }
             )
-        except Exception as e:
-            logger.error(f"Failed to process {filename}: {e}")
     progress("extracting", len(file_payloads), len(file_payloads))
 
     if not resumes:
-        raise ValueError(
-            "No valid resume text could be extracted. "
-            "Check that the files are readable PDFs, DOCX, or plain text."
-        )
+        reasons = " ".join(f"{s.filename}: {s.reason}" for s in skipped)
+        raise ValueError(f"No valid resume text could be extracted. {reasons}".strip())
 
     # --- 2. Rank ---
     progress("ranking", 0, 1)
@@ -120,6 +141,7 @@ def _run_ranking_sync(
             total_duration_ms=int((time.time() - start) * 1000),
             job_description=job_description,
             candidates=[_to_candidate_result(c) for c in candidates],
+            skipped_files=skipped,
         )
 
     # The ranking is final here; assessments only add notes. Send it now.

@@ -96,6 +96,30 @@ def test_rank_reports_all_processed_files_not_just_top_k(client):
     assert "Python" in body["candidates"][0]["matching_skills"]
 
 
+def test_rank_skips_unrankable_files_with_a_reason_for_each(client):
+    readable = _resume("Jane Doe", "Python and Docker, 6 years.")
+    files = [
+        ("files", ("jane.txt", readable, "text/plain")),
+        ("files", ("divider.txt", ("=" * 40 + "\n").encode() * 5, "text/plain")),
+        ("files", ("dashes.txt", ("-" * 40 + "\n").encode() * 5, "text/plain")),
+        ("files", ("jane_copy.txt", readable, "text/plain")),
+        ("files", ("short.txt", b"too short", "text/plain")),
+        ("files", ("blank.txt", b"", "text/plain")),
+    ]
+    resp = client.post("/api/rank", data={"job_description": JOB}, files=files)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [c["filename"] for c in body["candidates"]] == ["jane.txt"]
+    assert body["total_processed"] == 1
+    reasons = {f["filename"]: f["reason"] for f in body["skipped_files"]}
+    assert set(reasons) == {"divider.txt", "dashes.txt", "jane_copy.txt", "short.txt", "blank.txt"}
+    assert "divider" in reasons["divider.txt"] and "divider" in reasons["dashes.txt"]
+    assert "jane.txt" in reasons["jane_copy.txt"]
+    assert "Scanned" in reasons["short.txt"]
+    assert "empty" in reasons["blank.txt"]
+
+
 def test_rank_rejects_unsupported_extension(client):
     files = [("files", ("resume.exe", b"binary", "application/octet-stream"))]
     resp = client.post("/api/rank", data={"job_description": JOB}, files=files)
@@ -106,7 +130,8 @@ def test_rank_with_only_unreadable_files_returns_422_detail(client):
     files = [("files", ("empty.txt", b"too short", "text/plain"))]
     resp = client.post("/api/rank", data={"job_description": JOB}, files=files)
     assert resp.status_code == 422
-    assert "No valid resume text" in resp.json()["detail"]
+    detail = resp.json()["detail"]
+    assert "No valid resume text" in detail and "empty.txt: Too little text" in detail
 
 
 def test_extract(client):

@@ -96,3 +96,18 @@ def test_enrich_candidate_deadline_returns_instead_of_raising():
 
     assert result == ""
     assert elapsed < 0.4  # didn't wait for the straggler
+
+
+def test_github_block_leaves_out_name_username_and_location():
+    profile = Mock(status_code=200)
+    profile.json.return_value = {
+        "login": "janedoe", "name": "Jane Doe", "location": "Boston, MA",
+        "bio": "Backend engineer", "company": "Acme", "public_repos": 3, "followers": 1,
+    }  # fmt: skip
+    repos = Mock(status_code=200)
+    repos.json.return_value = [{"name": "payments-api", "language": "Python", "fork": False}]
+    with patch.object(enricher._requests, "get", side_effect=[profile, repos]):
+        block = enricher.fetch_github_info("janedoe")
+    assert "Backend engineer" in block and "payments-api" in block
+    for secret in ("janedoe", "Jane", "Doe", "Boston"):
+        assert secret not in block

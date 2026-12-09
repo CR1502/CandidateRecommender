@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { getErrorMessage, rankCandidates } from '../api/client'
-import type { AssessmentUpdate, Candidate, RankProgress, RankResponse } from '../types'
+import type { AssessmentUpdate, Candidate, RankProgress, RankResponse, SkippedFile } from '../types'
 
 /**
  * A ranking run. It lives here rather than in a page because it outlives the
@@ -23,6 +23,8 @@ interface AppStore {
   jobDescription: string
   files: File[]
   candidates: Candidate[]
+  /** Uploads that weren't ranked, each with the reason. */
+  skippedFiles: SkippedFile[]
   totalProcessed: number
   totalDurationMs: number
   jobDescriptionSnapshot: string
@@ -50,6 +52,7 @@ const initial = {
   jobDescription: '',
   files: [] as File[],
   candidates: [] as Candidate[],
+  skippedFiles: [] as SkippedFile[],
   totalProcessed: 0,
   totalDurationMs: 0,
   jobDescriptionSnapshot: '',
@@ -69,6 +72,7 @@ export const useAppStore = create<AppStore>()(
       setFiles: (v) => set({ files: v }),
       setResults: (data) => set({
         candidates: data.candidates,
+        skippedFiles: data.skipped_files,
         totalProcessed: data.total_processed,
         totalDurationMs: data.total_duration_ms,
         jobDescriptionSnapshot: data.job_description,

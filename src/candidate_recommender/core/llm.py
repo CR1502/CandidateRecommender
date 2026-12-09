@@ -4,9 +4,11 @@ LLM clients. Two backends with the same interface (`model`, `provider`,
 
 - `OllamaClient`: a local Ollama server (https://ollama.com). Private and
   free, but speed depends on your machine.
-- `OpenAICompatClient`: any hosted API that speaks the OpenAI chat-completions
-  format: Groq, Cerebras, or OpenAI itself. Fast, and runs requests in
-  parallel, but the (redacted) resume text leaves your server.
+- `OpenAICompatClient`: anything that speaks the OpenAI chat-completions
+  format. Either a model server on this machine (LM Studio, llama.cpp,
+  vLLM, ...), which needs no key, or a hosted API with your own key (Groq,
+  Cerebras, OpenAI, OpenRouter, ...). A hosted API is fast and runs requests
+  in parallel, but the (redacted) resume text leaves the machine.
 
 `make_llm_client(settings)` picks one from LLM_PROVIDER.
 
@@ -35,9 +37,12 @@ import time
 from collections import OrderedDict
 from concurrent.futures import CancelledError
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 from loguru import logger
+
+from candidate_recommender.config import is_local_url
 
 
 class LLMError(RuntimeError):
@@ -75,7 +80,11 @@ class _BaseClient:
         with self._lock:
             if self._available is not None and now - self._checked_at < self.availability_ttl:
                 return self._available
-        available = self._check()
+        try:
+            available = self._check()
+        except Exception as e:  # a bad reply must not break /health or a ranking run
+            logger.warning(f"{self.provider} availability check failed: {e}")
+            available = False
         with self._lock:
             if available != self._available:
                 status = "available" if available else "unavailable"
@@ -309,6 +318,7 @@ class OpenAICompatClient(_BaseClient):
         model: str,
         *,
         provider: str = "openai",
+        require_key: bool = True,
         timeout: float = 60,
         max_retries: int = 3,
         max_retry_wait: float = 60.0,
@@ -323,6 +333,7 @@ class OpenAICompatClient(_BaseClient):
         self.provider = provider
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
+        self.require_key = require_key
         self.timeout = timeout
         self.max_retries = max_retries
         self.max_retry_wait = max_retry_wait
@@ -338,13 +349,16 @@ class OpenAICompatClient(_BaseClient):
 
     @property
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def _check(self) -> bool:
-        if not self.api_key:
+        if not self.api_key and self.require_key:
             logger.warning(
-                f"LLM_PROVIDER={self.provider} but no API key is set "
-                f"(set {self.provider.upper()}_API_KEY or LLM_API_KEY)"
+                f"No API key is set for {self.provider} "
+                "(set LLM_API_KEY, or the provider's own, such as GROQ_API_KEY)"
             )
             return False
         try:
@@ -358,7 +372,15 @@ class OpenAICompatClient(_BaseClient):
         if not resp.ok:
             logger.warning(f"{self.provider} /models returned HTTP {resp.status_code}")
             return False
-        models = [m.get("id") for m in resp.json().get("data", [])]
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        data = body.get("data", []) if isinstance(body, dict) else None
+        if not isinstance(data, list):
+            logger.warning(f"{self.provider} /models reply wasn't a model list; using templates")
+            return False
+        models = [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
         if models and self.model not in models:
             logger.warning(
                 f"{self.provider} has no model '{self.model}' (available: {', '.join(sorted(models))})"
@@ -525,12 +547,23 @@ def make_llm_client(settings) -> LLMClient:
             timeout=settings.ollama_timeout,
             num_ctx=settings.llm_num_ctx,
         )
+    base_url = settings.resolved_llm_base_url
+    local = is_local_url(base_url)  # a model server on this machine: no key needed
+    # The provider name labels where resume text goes (UI and logs), so a
+    # custom endpoint is named by its host rather than by LLM_PROVIDER.
+    if local:
+        provider = "local"
+    elif settings.llm_base_url:
+        provider = urlsplit(base_url).hostname or settings.llm_provider
+    else:
+        provider = settings.llm_provider
     return OpenAICompatClient(
-        base_url=settings.resolved_llm_base_url,
+        base_url=base_url,
         api_key=settings.resolved_llm_api_key,
         model=settings.resolved_llm_model,
-        provider=settings.llm_provider,
-        timeout=settings.llm_timeout,
+        provider=provider,
+        require_key=not local,
+        timeout=settings.resolved_llm_timeout,
         reasoning_effort=settings.resolved_llm_reasoning_effort,
         requests_per_minute=settings.llm_requests_per_minute,
         tokens_per_minute=settings.llm_tokens_per_minute,

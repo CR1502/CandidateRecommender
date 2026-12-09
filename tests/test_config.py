@@ -77,3 +77,19 @@ def test_empty_env_vars_count_as_unset(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "")
     s = Settings(_env_file=None)
     assert s.llm_requests_per_minute is None and s.groq_api_key is None
+
+
+@pytest.mark.parametrize(
+    "url, local",
+    [
+        ("http://localhost:11434", True),
+        ("http://127.0.0.1:1234/v1", True),
+        ("http://[::1]:8080/v1", True),
+        ("https://api.groq.com/openai/v1", False),
+        ("http://localhost.example.com/v1", False),
+    ],
+)
+def test_is_local_url(url, local):
+    from candidate_recommender.config import is_local_url
+
+    assert is_local_url(url) is local
