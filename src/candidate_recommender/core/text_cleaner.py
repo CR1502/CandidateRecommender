@@ -142,6 +142,12 @@ _SKILLS_HEADER = re.compile(
     r"core\s+competencies)\b",
     re.IGNORECASE,
 )
+_OTHER_RESUME_HEADER = re.compile(
+    r"(?:summary|profile|objective|(?:(?:work|professional|employment|relevant)\s+)?experience|"
+    r"employment(?: history)?|education|(?:selected\s+)?projects|certifications|awards|publications)"
+    r"\s*:?",
+    re.IGNORECASE,
+)
 LISTED_ONLY_CREDIT = 0.5
 
 
@@ -299,12 +305,19 @@ class TextCleaner:
         Credit per skill found in a resume: 1.0 when the skill appears in a
         description of work, LISTED_ONLY_CREDIT when it appears only in a
         skills list. A bare list of buzzwords shouldn't outscore someone who
-        describes using the tools. Needs line breaks (raw text) to tell the
-        two apart; single-line text gets full credit throughout.
+        describes using the tools. Raw line breaks preserve skills section boundaries.
         """
         evidence: dict[str, float] = {}
-        for line in resume_text.splitlines() or [resume_text]:
-            credit = LISTED_ONLY_CREDIT if _is_skill_list_line(line) else 1.0
+        in_skills = False
+        for line in resume_text.splitlines():
+            heading = line.strip()
+            if _OTHER_RESUME_HEADER.fullmatch(heading):
+                in_skills = False
+                continue
+            if _SKILLS_HEADER.fullmatch(heading.rstrip(":")):
+                in_skills = True
+                continue
+            credit = LISTED_ONLY_CREDIT if in_skills or _is_skill_list_line(line) else 1.0
             for skill in self.extract_key_skills(line):
                 evidence[skill] = max(evidence.get(skill, 0.0), credit)
         return evidence

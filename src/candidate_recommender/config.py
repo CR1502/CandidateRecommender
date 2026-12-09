@@ -16,7 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/candidate_recommender/config.py → repo root
@@ -31,9 +31,9 @@ class ScoringWeights(BaseModel):
     experience:     whether stated years of experience meets the job requirement
     """
 
-    semantic: float = 0.60
-    skill_coverage: float = 0.30
-    experience: float = 0.10
+    semantic: float = Field(default=0.60, ge=0.0, le=1.0)
+    skill_coverage: float = Field(default=0.30, ge=0.0, le=1.0)
+    experience: float = Field(default=0.10, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
     def _sums_to_one(self) -> ScoringWeights:

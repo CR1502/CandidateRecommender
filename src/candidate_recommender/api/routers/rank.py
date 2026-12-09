@@ -119,7 +119,9 @@ async def rank_candidates_stream(
                 job_description, files, embedding_engine, summarizer, top_k
             ):
                 name = event["event"]
-                if name == "progress":
+                if name == "heartbeat":
+                    yield ": keep-alive\n\n"
+                elif name == "progress":
                     yield _sse(name, {k: v for k, v in event.items() if k != "event"})
                 else:
                     yield _sse(name, event["data"].model_dump(mode="json"))

@@ -36,6 +36,17 @@ class TestExperienceSignal:
         jd = "3-5 years of experience required"
         assert engine._experience_signal(jd, "3 years") == 1.0
 
+    def test_ignores_company_age_in_job_description(self, engine):
+        jd = "Our company has operated for 30 years. We need 3 years of Python experience."
+        assert engine._experience_signal(jd, "3 years") == 1.0
+        assert (
+            engine._experience_signal("We have been in business for 30 years.", "3 years") is None
+        )
+
+    def test_bare_requirement_after_minimum_phrase(self, engine):
+        jd = "We have 30 years in business. Applicants need at least 3 years."
+        assert engine._experience_signal(jd, "3 years") == 1.0
+
     def test_resume_range_uses_upper_bound(self, engine):
         assert engine._experience_signal(self.JD, "3 to 5 years") == 1.0
 
@@ -58,6 +69,10 @@ class TestSkillCoverage:
         jd = "Requirements: Docker, Kubernetes, Terraform"
         resume = "Store Manager\nSKILLS\nPython, Java, React, Docker, Kubernetes, Terraform, AWS"
         assert engine._skill_coverage_score(jd, resume) == pytest.approx(0.5)
+
+    def test_multiline_skills_section_ends_at_work_heading(self, engine):
+        resume = "Skills:\nPython\nPostgreSQL\n\nWork Experience\nBuilt Python APIs"
+        assert engine._skill_coverage_score("Python and PostgreSQL", resume) == pytest.approx(0.75)
 
     def test_nice_to_have_skills_weigh_less(self, engine):
         jd = "Requirements: Python\nNice to have: Redis"
@@ -111,6 +126,14 @@ class TestCompositeScore:
         relevant_junior = engine._composite_score(0.9, 0.9, 0.3)
         relevant_senior = engine._composite_score(0.9, 0.9, 1.0)
         assert relevant_senior > relevant_junior
+
+    def test_zero_semantic_weight_with_no_usable_skill_signal(self, monkeypatch, engine):
+        monkeypatch.setattr(
+            engine, "scoring_weights", {"semantic": 0, "skill_coverage": 0.9, "experience": 0.1}
+        )
+        assert engine._composite_score(0.7, None, None) == pytest.approx(0.7)
+        assert engine._composite_score(0.7, None, 1) == pytest.approx(0.7)
+        assert engine._composite_score(0.7, 0.3, None) == pytest.approx(0.3)
 
     def test_clipped(self, engine):
         assert engine._composite_score(-1.0, None, None) == 0.0

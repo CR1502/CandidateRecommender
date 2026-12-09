@@ -18,7 +18,7 @@ export type PipelineStage = 'extracting' | 'ranking' | 'assessing'
 /** `assessment` event: one candidate's finished notes, matched by rank. */
 export type AssessmentUpdate = Pick<
   Candidate,
-  'rank' | 'fit_summary' | 'strengths' | 'gaps' | 'recommendation' | 'summary_source' | 'summary_model' | 'matching_skills'
+  'rank' | 'fit_summary' | 'strengths' | 'gaps' | 'recommendation' | 'summary_source' | 'summary_model' | 'matching_skills' | 'evidence'
 >
 
 export interface RankProgress {

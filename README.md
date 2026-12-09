@@ -57,7 +57,7 @@ These choices were measured against a labelled evaluation set. See [eval/README.
 
 - The candidate's name, email, phone, links, and location are **redacted**, to reduce bias and keep personal data out of prompts.
 - All supplied text is wrapped in tags the model is told to treat as data, so a resume saying "ignore your instructions" can't redirect it.
-- Skills the model reports are kept only if they actually appear in the resume.
+- Model-reported matches must appear in both the resume and job description. The notes include source excerpts so reviewers can check the summary, verdict, and interview questions against the supplied text.
 
 Without an LLM, a deterministic template summary is used instead. Availability is re-checked periodically, so starting Ollama later needs no restart.
 
@@ -119,7 +119,7 @@ All settings are environment variables (or a `.env` file; copy [`.env.example`](
 | `OLLAMA_MODEL` | `gemma4:12b` | Any Ollama model, e.g. `qwen3:8b`, or a GGUF straight from Hugging Face: `hf.co/<org>/<repo>:<quant>` |
 | `OLLAMA_TIMEOUT` | `180` | Seconds per Ollama request |
 | `LLM_NUM_CTX` | `6144` | LLM context window in tokens (Ollama's default of 4096 can cut off long resumes) |
-| `LLM_CONCURRENCY` | `1` (Ollama), `6` (hosted) | Candidates assessed at once. On one GPU, 2 was only ~16% faster and doubles context memory |
+| `LLM_CONCURRENCY` | `1` (Ollama), `6` (hosted) | Assessments running at once across batches in one API process. On one GPU, 2 was only ~16% faster and doubles context memory |
 | `REDACT_PII` | `true` | Hide names, contact details, links, and location from the LLM |
 | `SCORING_WEIGHTS` | `{"semantic": 0.6, "skill_coverage": 0.3, "experience": 0.1}` | JSON; must sum to 1.0 |
 | `SEMANTIC_FLOOR` / `SEMANTIC_CEILING` | `0.45` / `0.85` | Cosine range rescaled onto 0–1; re-tune with `eval/` if you change models |
@@ -205,7 +205,9 @@ cd frontend && npm run lint && npm run build
 uv run pre-commit install # optional: lint + format on every commit
 ```
 
-CI (GitHub Actions) runs backend lint and tests, frontend lint and build, the ranking evaluation (failing if mean NDCG@5 drops below 0.93), and a Docker image build on every push and pull request.
+Run browser checks from `frontend/` after `npm run build`. Install the test browser once with `npx playwright install chromium --only-shell`, then run `npm run test:browser`.
+
+CI runs backend and browser tests, checks the generated API types, gates ranking quality on the mean, per-job floor, and known edge cases, and builds the Docker image.
 
 ## Limitations
 

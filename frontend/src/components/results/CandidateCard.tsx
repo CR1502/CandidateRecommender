@@ -127,6 +127,15 @@ export function CandidateCard({ candidate: c, stampDelay = 0, assessing = false 
                 </div>
               )}
 
+              {!!c.evidence?.length && (
+                <details className="mt-6 text-sm text-ink-2">
+                  <summary className="cursor-pointer">Source excerpts</summary>
+                  <ul className="mt-2 space-y-2 border-l border-rule pl-3">
+                    {c.evidence.map(excerpt => <li key={excerpt}>{excerpt}</li>)}
+                  </ul>
+                </details>
+              )}
+
               <div className="mt-6 grid gap-6 sm:grid-cols-2">
                 <div>
                   <h4 className="label mb-3 text-ink-2">Score breakdown</h4>

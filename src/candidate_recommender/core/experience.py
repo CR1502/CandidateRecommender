@@ -36,8 +36,17 @@ _EDUCATION = re.compile(
 # "5 years", "5+ yrs", "3-5 years", "3 to 5 years". Group 1 is the lower bound,
 # group 2 the optional upper bound of a range.
 _YEARS_PATTERN = re.compile(
-    r"(\d{1,2})\+?(?:\s*(?:-|–|—|to)\s*(\d{1,2})\+?)?\s*(?:years?|yrs?)\b",
+    r"(?<![\d.])(\d{1,2})\+?(?:\s*(?:-|–|—|to)\s*(\d{1,2})\+?)?\s*(?:years?|yrs?)\b",
     re.IGNORECASE,
+)
+_EXPERIENCE_AFTER_YEARS = re.compile(
+    r"^\s*(?:['’]?\s*experience\b|of\b[^,.!?;\n]*\bexperience\b|"
+    r"in\b(?!\s+(?:business|operation)\b)|"
+    r"(?:with|using|working|building|developing|managing|leading|designing|operating)\b)",
+    re.IGNORECASE,
+)
+_REQUIREMENT_BEFORE_YEARS = re.compile(
+    r"\b(?:at least|minimum(?: of)?|require[sd]?|needs?|you have|experience:)\s*$", re.IGNORECASE
 )
 _MAX_PLAUSIBLE_YEARS = 50  # ignores "100 years of history" style numbers
 
@@ -91,7 +100,15 @@ def stated_years(text: str, use_lower_bound: bool) -> int:
     upper bound.
     """
     values = []
-    for low, high in _YEARS_PATTERN.findall(text):
+    for match in _YEARS_PATTERN.finditer(text):
+        low, high = match.groups()
+        if use_lower_bound:
+            after = text[match.end() :]
+            bare_requirement = re.match(r"\s*(?:[.!?;\n]|$)", after) and (
+                "+" in match[0] or _REQUIREMENT_BEFORE_YEARS.search(text[: match.start()])
+            )
+            if not bare_requirement and not _EXPERIENCE_AFTER_YEARS.match(after):
+                continue
         value = int(low) if use_lower_bound or not high else int(high)
         if 0 < value <= _MAX_PLAUSIBLE_YEARS:
             values.append(value)

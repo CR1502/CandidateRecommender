@@ -60,12 +60,10 @@ export async function rankCandidates(
   jobDescription: string,
   files: File[],
   handlers: RankHandlers = {},
-  topK = 10,
   signal?: AbortSignal,
 ): Promise<RankResponse> {
   const form = new FormData()
   form.append('job_description', jobDescription)
-  form.append('top_k', String(topK))
   files.forEach(f => form.append('files', f))
 
   let res: Response

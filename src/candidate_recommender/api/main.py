@@ -42,7 +42,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.embedding_engine = await asyncio.to_thread(EmbeddingEngine.from_settings, settings)
     app.state.summarizer = CandidateSummarizer.from_settings(settings)
     logger.info("Candidate Recommender API ready — docs at /api/docs")
-    yield
+    try:
+        yield
+    finally:
+        app.state.summarizer.close()
 
 
 app = FastAPI(

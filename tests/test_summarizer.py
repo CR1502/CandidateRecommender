@@ -17,15 +17,23 @@ RESUME = (
     "Senior Engineer — Acme    2018 – Present\n"
     "- Built Python services on Kubernetes with Docker\n"
 )
+RESUME_QUOTE = "Built Python services on Kubernetes with Docker"
+JOB_QUOTE = "Requirements: Python, Docker, Kubernetes"
+
+
+def cited(text, quote=RESUME_QUOTE):
+    return {"text": text, "quote": quote}
 
 
 def llm_reply(**overrides):
     reply = {
         "summary": "The candidate built Python services on Kubernetes at Acme.",
-        "strengths": ["Python services at scale", "Kubernetes in production"],
-        "gaps": ["Probe AWS depth"],
+        "summary_quote": RESUME_QUOTE,
+        "strengths": [cited("Python services"), cited("Kubernetes deployments")],
+        "gaps": [cited("How did you operate Kubernetes?", JOB_QUOTE)],
         "matching_skills": ["Python", "Kubernetes"],
         "recommendation": "Yes",
+        "recommendation_quote": RESUME_QUOTE,
     }
     return reply | overrides
 
@@ -42,8 +50,9 @@ class TestLLMAssessment:
 
         assert result.source == "llm"
         assert result.recommendation == "Yes"
-        assert result.strengths == ["Python services at scale", "Kubernetes in production"]
-        assert result.gaps == ["Probe AWS depth"]
+        assert result.strengths == ["Python services", "Kubernetes deployments"]
+        assert result.gaps == ["How did you operate Kubernetes?"]
+        assert result.evidence == [f"Resume — {RESUME_QUOTE}", f"Job description — {JOB_QUOTE}"]
         # Keyword matches first, then grounded LLM skills, de-duplicated
         assert result.matching_skills == ["Python", "Docker", "Kubernetes"]
         assert fake.calls[0]["schema"]["properties"]["recommendation"]["enum"] == [
@@ -55,13 +64,35 @@ class TestLLMAssessment:
 
     def test_placeholder_list_items_are_dropped(self):
         summarizer, _ = summarizer_with(
-            llm_reply(gaps=["None", "N/A", "No significant gaps identified."])
+            llm_reply(gaps=[cited("None", JOB_QUOTE), cited("N/A", JOB_QUOTE)])
         )
         assert summarizer.assess(JOB, RESUME, 0.8).gaps == []
 
     def test_hallucinated_skills_are_dropped(self):
         summarizer, _ = summarizer_with(llm_reply(matching_skills=["Python", "Rust", "React.js"]))
         assert summarizer.assess(JOB, RESUME, 0.8).matching_skills == ["Python"]
+
+    def test_resume_skills_outside_the_job_are_dropped(self):
+        summarizer, _ = summarizer_with(llm_reply(matching_skills=["Python", "Rust"]))
+        assert summarizer.assess(JOB, RESUME + "Experience with Rust", 0.8).matching_skills == [
+            "Python"
+        ]
+
+    @pytest.mark.parametrize("key", ["summary_quote", "recommendation_quote"])
+    def test_missing_evidence_uses_template(self, key):
+        summarizer, _ = summarizer_with(llm_reply(**{key: "Invented resume excerpt"}))
+        result = summarizer.assess(JOB, RESUME, 0.8)
+        assert result.source == "template" and not result.evidence
+
+    def test_unsupported_points_are_dropped(self):
+        summarizer, _ = summarizer_with(
+            llm_reply(
+                strengths=[cited("Python"), cited("AWS", "Led an AWS migration")],
+                gaps=[cited("Did you migrate AWS?", "AWS experience required")],
+            )
+        )
+        result = summarizer.assess(JOB, RESUME, 0.8)
+        assert result.strengths == ["Python"] and result.gaps == []
 
     def test_llm_skill_names_are_canonicalised(self):
         summarizer, _ = summarizer_with(llm_reply(matching_skills=["k8s"]))
@@ -180,8 +211,9 @@ class TestExtractSkills:
 
 
 def test_extra_list_items_from_hosted_models_are_trimmed_not_rejected():
-    many = [f"point {i}" for i in range(6)]
-    summarizer, _ = summarizer_with(llm_reply(strengths=many, gaps=many))
+    strengths = [cited(f"point {i}") for i in range(6)]
+    gaps = [cited(f"Question {i}?", JOB_QUOTE) for i in range(6)]
+    summarizer, _ = summarizer_with(llm_reply(strengths=strengths, gaps=gaps))
     result = summarizer.assess(JOB, RESUME, 0.8)
     assert result.source == "llm"
     assert len(result.strengths) == 3 and len(result.gaps) == 3

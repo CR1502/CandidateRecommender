@@ -226,9 +226,13 @@ class EmbeddingEngine:
         if skill is not None:
             rel_parts.append((w["skill_coverage"], skill))
         rel_weight = sum(weight for weight, _ in rel_parts)
-        relevance = sum(weight * value for weight, value in rel_parts) / rel_weight
+        relevance = (
+            sum(weight * value for weight, value in rel_parts) / rel_weight
+            if rel_weight
+            else semantic
+        )
 
-        if exp is None:
+        if exp is None or not w["experience"]:
             score = relevance
         else:
             total = rel_weight + w["experience"]
@@ -277,7 +281,8 @@ class EmbeddingEngine:
             composite_score, percentage_score, category, category_emoji,
             category_color, rank
         """
-        if not job_description:
+        query = _text_cleaner.prepare_for_embedding(job_description)
+        if not query:
             raise ValueError("Job description is empty")
         if not resumes:
             raise ValueError("No resumes provided")
@@ -286,7 +291,7 @@ class EmbeddingEngine:
 
         # Encode job description with query prefix
         logger.info("Encoding job description")
-        job_emb = self.generate_embedding(job_description, is_query=True).reshape(1, -1)
+        job_emb = self.generate_embedding(query, is_query=True).reshape(1, -1)
 
         # Encode all resume chunks (passages — no prefix) in one batch
         chunks_per_resume = [

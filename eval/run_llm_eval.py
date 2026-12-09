@@ -14,9 +14,9 @@ Metrics
   Within 1     off by at most one step
   False yes    "Yes"/"Strong Yes" for a grade 0–1 resume (lower is better)
   Missed good  "No" for a grade 2–3 resume (lower is better)
-  Ungrounded   share of LLM-reported skills that don't appear in the resume and
-               were dropped (a hallucination rate)
+  Evidence     verified source excerpts per LLM assessment
   Fallbacks    assessments that failed and used the template instead
+  Latency      time from the shortlist appearing to each assessment and to batch completion
 
 Slow: each assessment is one LLM call (~10–30s on a laptop GPU).
 """
@@ -24,30 +24,33 @@ Slow: each assessment is one LLM call (~10–30s on a laptop GPU).
 from __future__ import annotations
 
 import argparse
+import asyncio
+import io
 import json
 import statistics
 import sys
 import time
 from pathlib import Path
 
+from fastapi import UploadFile
 from loguru import logger
 
 sys.path.insert(0, str(Path(__file__).parent))
 from run_eval import load_dataset  # noqa: E402
 
+from candidate_recommender.api.services.pipeline import stream_ranking_pipeline  # noqa: E402
 from candidate_recommender.config import get_settings  # noqa: E402
 from candidate_recommender.core.embeddings import EmbeddingEngine  # noqa: E402
 from candidate_recommender.core.summarizer import CandidateSummarizer  # noqa: E402
-from candidate_recommender.core.text_cleaner import TextCleaner  # noqa: E402
 
 REC_VALUE = {"Strong Yes": 3, "Yes": 2, "Maybe": 1, "No": 0}
 
 
-def main() -> None:
+async def run() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--top", type=int, default=5, help="assess the top N candidates per job")
+    parser.add_argument("--top", type=int, choices=range(1, 51), metavar="1–50", default=5)
     parser.add_argument("--json", type=Path, help="also write full results to this file")
     args = parser.parse_args()
     logger.remove()
@@ -61,71 +64,58 @@ def main() -> None:
             f"at {settings.resolved_llm_base_url}"
         )
 
-    # Record the raw replies to measure how many reported skills were ungrounded.
-    raw_replies: list[dict] = []
-    generate = summarizer.client.generate_json
-
-    def recording_generate(*a, **kw):
-        reply = generate(*a, **kw)
-        raw_replies.append(reply)
-        return reply
-
-    summarizer.client.generate_json = recording_generate
-
     engine = EmbeddingEngine.from_settings(settings)
-    cleaner = TextCleaner()
     jobs, resumes, qrels = load_dataset()
     rows = []
-    for job_id, jd in jobs.items():
-        clean_jd = cleaner.prepare_for_embedding(jd)
-        candidates = [
-            {
-                "filename": r,
-                "candidate_name": r,
-                "raw_text": t,
-                "text": cleaner.prepare_for_embedding(t),
-            }
-            for r, t in resumes.items()
-        ]
-        ranked = engine.rank_candidates(clean_jd, candidates, top_k=args.top)
-        jd_skills = {s.lower() for s in cleaner.extract_key_skills(clean_jd)}
-        for c in ranked:
-            c["matching_skills"] = [
-                s for s in cleaner.extract_key_skills(c["raw_text"]) if s.lower() in jd_skills
+    batches = []
+    try:
+        for job_id, jd in jobs.items():
+            files = [
+                UploadFile(io.BytesIO(text.encode()), filename=f"{name}.txt")
+                for name, text in resumes.items()
             ]
-            c["contact"] = cleaner.extract_contact_details(c["raw_text"])
-            before = len(raw_replies)
-            start = time.perf_counter()
-            summarizer.batch_assess([c], clean_jd)
-            seconds = time.perf_counter() - start
-            reported = (
-                raw_replies[-1].get("matching_skills", []) if len(raw_replies) > before else []
-            )
-            grounded = {s.lower() for s in c["matching_skills"]}
-            canon = cleaner.canonicalize_skills(reported)
-            rows.append(
-                {
-                    "job": job_id,
-                    "resume": c["filename"],
-                    "grade": qrels.get(job_id, {}).get(c["filename"], 0),
-                    "score": c["percentage_score"],
-                    "recommendation": c["recommendation"],
-                    "source": c["summary_source"],
-                    "seconds": round(seconds, 1),
-                    "reported_skills": len(canon),
-                    "ungrounded_skills": sum(s.lower() not in grounded for s in canon),
-                    "summary": c["fit_summary"],
-                    "gaps": c["gaps"],
-                }
-            )
-            r = rows[-1]
-            print(f"{job_id:<18} g{r['grade']} {r['score']:5.1f}% -> {str(r['recommendation']):<10} "
-                  f"{r['seconds']:5.1f}s  {r['resume']}", flush=True)  # fmt: skip
+            # Use the app's streaming pipeline, including enrichment, the shared
+            # assessment pool and provider rate limits. This bypasses HTTP so the
+            # full eval corpus can be scored in one batch.
+            started = time.perf_counter()
+            async for event in stream_ranking_pipeline(jd, files, engine, summarizer, args.top):
+                now = time.perf_counter()
+                if event["event"] == "ranked":
+                    ranked_at = now
+                    ranked = {c.rank: c for c in event["data"].candidates}
+                elif event["event"] == "assessment":
+                    update = event["data"]
+                    candidate = ranked[update.rank]
+                    name = Path(candidate.filename).stem
+                    row = {
+                        "job": job_id,
+                        "resume": name,
+                        "grade": qrels.get(job_id, {}).get(name, 0),
+                        "score": candidate.percentage_score,
+                        "recommendation": update.recommendation,
+                        "source": update.summary_source,
+                        "seconds": round(now - ranked_at, 1),
+                        "summary": update.fit_summary,
+                        "gaps": update.gaps,
+                        "evidence": update.evidence,
+                    }
+                    rows.append(row)
+                    print(f"{job_id:<18} g{row['grade']} {row['score']:5.1f}% -> {str(row['recommendation']):<10} "
+                          f"{row['seconds']:5.1f}s  {name}", flush=True)  # fmt: skip
+                elif event["event"] == "result":
+                    batches.append(
+                        {
+                            "job": job_id,
+                            "ranked_seconds": round(ranked_at - started, 1),
+                            "completed_seconds": round(now - started, 1),
+                        }
+                    )
+    finally:
+        summarizer.close()
 
     llm_rows = [r for r in rows if r["source"] == "llm"]
     diffs = [abs(REC_VALUE[r["recommendation"]] - r["grade"]) for r in llm_rows]
     times = sorted(r["seconds"] for r in rows)
-    reported = sum(r["reported_skills"] for r in llm_rows)
     summary = {
         "model": f"{settings.llm_provider}/{settings.resolved_llm_model}",
         "assessments": len(rows),
@@ -133,7 +123,8 @@ def main() -> None:
         "within_1": sum(d <= 1 for d in diffs) / max(len(diffs), 1),
         "false_yes": sum(r["grade"] <= 1 and REC_VALUE[r["recommendation"]] >= 2 for r in llm_rows),
         "missed_good": sum(r["grade"] >= 2 and r["recommendation"] == "No" for r in llm_rows),
-        "ungrounded_skill_rate": sum(r["ungrounded_skills"] for r in llm_rows) / max(reported, 1),
+        "evidence_per_llm_assessment": sum(len(r["evidence"]) for r in llm_rows)
+        / max(len(llm_rows), 1),
         "fallbacks": len(rows) - len(llm_rows),
         "seconds_p50": statistics.median(times),
         "seconds_p90": times[int(0.9 * (len(times) - 1))],
@@ -142,12 +133,19 @@ def main() -> None:
     print(f"  exact {summary['exact']:.0%}  within 1 {summary['within_1']:.0%}  "
           f"false yes {summary['false_yes']}  missed good {summary['missed_good']}")  # fmt: skip
     print(
-        f"  ungrounded skills {summary['ungrounded_skill_rate']:.0%}  fallbacks {summary['fallbacks']}"
+        f"  evidence per LLM assessment {summary['evidence_per_llm_assessment']:.1f}  "
+        f"fallbacks {summary['fallbacks']}"
     )
-    print(f"  latency p50 {summary['seconds_p50']:.1f}s  p90 {summary['seconds_p90']:.1f}s")
+    print(f"  after shortlist p50 {summary['seconds_p50']:.1f}s  p90 {summary['seconds_p90']:.1f}s")
+    for batch in batches:
+        print(
+            f"  {batch['job']:<18} shortlist {batch['ranked_seconds']:.1f}s  complete {batch['completed_seconds']:.1f}s"
+        )
     if args.json:
-        args.json.write_text(json.dumps({"summary": summary, "rows": rows}, indent=2))
+        args.json.write_text(
+            json.dumps({"summary": summary, "batches": batches, "rows": rows}, indent=2)
+        )
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(run())

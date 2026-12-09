@@ -34,6 +34,7 @@ class CandidateResult(BaseModel):
     fit_summary: str
     strengths: list[str] = []
     gaps: list[str] = []
+    evidence: list[str] = []
     recommendation: Recommendation | None = None
     # "pending": ranked, assessment not written yet (streaming only)
     summary_source: SummarySource = "template"
@@ -52,6 +53,7 @@ class AssessmentUpdate(BaseModel):
     summary_source: SummarySource
     summary_model: str | None
     matching_skills: list[str]
+    evidence: list[str] = []
 
 
 class RankResponse(BaseModel):

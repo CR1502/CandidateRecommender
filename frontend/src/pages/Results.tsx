@@ -15,12 +15,13 @@ function csvCell(value: string | number): string {
 }
 
 function buildCSV(candidates: ReturnType<typeof useAppStore.getState>['candidates']): string {
-  const header = ['Rank', 'Name', 'Score (%)', 'Category', 'AI Recommendation', 'Matching Skills', 'Strengths', 'Gaps', 'Email', 'Phone', 'LinkedIn', 'Summary']
+  const header = ['Rank', 'Name', 'Score (%)', 'Category', 'Assessment status', 'AI Recommendation', 'Matching Skills', 'Strengths', 'Gaps', 'Email', 'Phone', 'LinkedIn', 'Summary']
   const rows = candidates.map(c => [
     c.rank,
     c.candidate_name,
     c.percentage_score.toFixed(1),
     c.category,
+    c.summary_source === 'pending' ? 'Not assessed' : c.summary_source === 'llm' ? 'AI' : 'Template',
     c.recommendation ?? '',
     c.matching_skills.join('; '),
     c.strengths.join('; '),
@@ -82,7 +83,7 @@ export default function Results() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'candidates.csv'
+    a.download = pendingCount ? 'candidates-partial.csv' : 'candidates.csv'
     a.click()
     URL.revokeObjectURL(url)
   }
@@ -186,7 +187,7 @@ export default function Results() {
             onClick={downloadCSV}
             className="ml-auto flex items-center gap-2 border border-ink px-3 py-1.5 text-sm transition-colors hover:bg-ink hover:text-paper"
           >
-            <Download size={14} /> Export CSV
+            <Download size={14} /> {pendingCount ? 'Export partial CSV' : 'Export CSV'}
           </button>
         </div>
       </motion.section>
